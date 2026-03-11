@@ -1,4 +1,3 @@
-
 JanusRequest supports multiple content types for request serialization and response deserialization.
 
 ## Default: JSON (System.Text.Json)
