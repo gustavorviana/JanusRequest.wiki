@@ -1,65 +1,11 @@
+## Request Configuration
 
-## Class-Level Attributes
+### `[Request]`
 
-### \[Request\]
-
-Defines the HTTP method and URL path for a request class.
-
-```csharp
-[Request("/api/users", Method = "POST")]
-public class CreateUserRequest : IRequestResponse<UserResponse>
-{
-    public string Name { get; set; }
-}
-```
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `path` | string | - | URL path or template with `{placeholders}` |
-| `Method` | string | `"GET"` | HTTP method |
-
-### \[ContentType\]
-
-Specifies the serialization format for a request.
+Defines the URL path and HTTP method for a request model:
 
 ```csharp
-[ContentType(HttpContentType.Xml)]
-public class XmlRequest : IRequestResponse<XmlResponse>
-{
-    public string Data { get; set; }
-}
-```
-
-Available content types via `HttpContentType`:
-- `HttpContentType.Json` - `"application/json"` (default)
-- `HttpContentType.Xml` - `"application/xml"`
-- `HttpContentType.FormData` - `"multipart/form-data"`
-- `HttpContentType.FormUrlEncoded` - `"application/x-www-form-urlencoded"`
-
-### \[ResponseDeserializer\]
-
-Specifies a custom deserializer for a response type.
-
-```csharp
-[ResponseDeserializer(typeof(CustomDeserializer))]
-public class SpecialResponse
-{
-    public byte[] RawData { get; set; }
-}
-```
-
-The deserializer must implement `IResponseDeserializer<TResponse>`. See [Advanced](advanced.md) for details.
-
----
-
-## Property-Level Attributes
-
-### \[PathOnly\]
-
-Property is used only for URL path template substitution. Excluded from body and query.
-
-```csharp
-[Request("/api/users/{id}")]
+[Request("/api/users/{id}", Method = "GET")]
 public class GetUserRequest : IRequestResponse<UserResponse>
 {
     [PathOnly]
@@ -67,119 +13,196 @@ public class GetUserRequest : IRequestResponse<UserResponse>
 }
 ```
 
-### \[QueryArg\]
+### `[ContentType]`
 
-Property is sent as a query string parameter. Excluded from body.
+Overrides the default content type for a request:
 
 ```csharp
-[Request("/api/search")]
-public class SearchRequest : IRequestResponse<SearchResponse>
+[Request("/api/data", Method = "POST")]
+[ContentType(HttpContentType.Xml)]
+public class XmlRequest : IRequestResponse<XmlResponse>
 {
-    [QueryArg]
-    public string Term { get; set; }        // ?Term=value
-
-    [QueryArg("page_size")]
-    public int PageSize { get; set; }       // ?page_size=10
+    public string Value { get; set; }
 }
 ```
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `name` | string | `null` | Custom query parameter name. If null, uses property name. |
+## Property Attributes
 
-### \[QueryIgnore\]
+### `[PathOnly]`
 
-Property is excluded from query string generation. Only relevant for GET requests where all properties are added to query by default.
+Marks a property as a URL path parameter. The property is used to resolve `{placeholder}` tokens in the URL path and is excluded from the body and query string.
 
 ```csharp
-[Request("/api/users")]
-public class ListRequest : IRequestResponse<UserResponse[]>
-{
-    public string Search { get; set; }       // Added to query
+[PathOnly]
+public int Id { get; set; }
+```
 
-    [QueryIgnore]
-    public string InternalFlag { get; set; } // Not in query
+### `[QueryArg]`
+
+Marks a property as a query string parameter. Excluded from the request body.
+
+```csharp
+[QueryArg("q")]
+public string SearchTerm { get; set; }
+```
+
+### `[Header]`
+
+Marks a property whose value becomes an HTTP request header. Supports `AllowMultiple` — multiple `[Header]` attributes on the same property each produce a separate header. See [Headers](headers.md) for details.
+
+```csharp
+[Header("Authorization")]
+public string Token { get; set; }
+
+// Multiple headers from the same property:
+[Header("X-First")]
+[Header("X-Second")]
+public string Value { get; set; }  // Sends both headers with the same value
+```
+
+### `[HeaderCollection]`
+
+Marks a property containing multiple HTTP headers. Supports `IDictionary`, `IHeaderCollectionConvertible`, and `IEnumerable<KeyValuePair>`. See [Headers](headers.md) for details.
+
+```csharp
+[HeaderCollection]
+public Dictionary<string, string> CustomHeaders { get; set; }
+```
+
+### `[Cookie]`
+
+Marks a property whose value becomes an HTTP cookie. The `name` parameter is the cookie name. The property value is converted via `.ToString()`. If the value is `null`, the cookie is not sent. Properties with `[Cookie]` are excluded from the JSON body.
+
+Supports `AllowMultiple` — multiple `[Cookie]` attributes on the same property each produce a separate cookie. Optional `Path` and `Domain` properties allow scoping the cookie.
+
+```csharp
+[Request("/api/data", Method = "GET")]
+public class MyRequest : IRequestResponse<MyResponse>
+{
+    [Cookie("session")]
+    public string SessionId { get; set; }
+
+    [Cookie("preferences")]
+    public string Preferences { get; set; }
+
+    public string Body { get; set; } // This goes to body
+}
+
+var request = new MyRequest
+{
+    SessionId = "abc123",
+    Preferences = "dark-mode",
+    Body = "data"
+};
+
+// Sends: Cookie: session=abc123; preferences=dark-mode
+// Body: {"Body":"data"}
+```
+
+**Path and Domain:**
+
+```csharp
+[Cookie("session", Path = "/api", Domain = ".example.com")]
+public string SessionId { get; set; }
+```
+
+**Multiple cookies from the same property:**
+
+```csharp
+[Cookie("cookie-a")]
+[Cookie("cookie-b")]
+public string Value { get; set; }  // Sends both cookies with the same value
+```
+
+### `[CookieCollection]`
+
+Marks a property containing multiple HTTP cookies. Supports the same resolution order as `[HeaderCollection]`:
+
+1. **`ICookieCollectionConvertible`** - Custom conversion interface returning `IEnumerable<Cookie>` (supports Path/Domain)
+2. **`IDictionary`** - Keys and values via `.ToString()`
+3. **`IEnumerable<KeyValuePair<string, string>>`** - Read-only dictionaries
+4. **`IEnumerable<KeyValuePair<string, object>>`** - Values via `.ToString()`
+
+```csharp
+[Request("/api/data", Method = "POST")]
+public class MyRequest : IRequestResponse<MyResponse>
+{
+    [CookieCollection]
+    public Dictionary<string, string> Cookies { get; set; }
+}
+
+var request = new MyRequest
+{
+    Cookies = new Dictionary<string, string>
+    {
+        ["session"] = "abc123",
+        ["theme"] = "dark"
+    }
+};
+
+// Sends: Cookie: session=abc123; theme=dark
+```
+
+#### ICookieCollectionConvertible
+
+Returns `IEnumerable<Cookie>` (`System.Net.Cookie`), giving full control over cookie Name, Value, Path, and Domain.
+
+```csharp
+public class SessionCookies : ICookieCollectionConvertible
+{
+    private readonly string _sessionId;
+
+    public SessionCookies(string sessionId)
+    {
+        _sessionId = sessionId;
+    }
+
+    public IEnumerable<Cookie> ToCookieCollection()
+    {
+        yield return new Cookie("session", _sessionId);
+        yield return new Cookie("logged_in", "true");
+        // With Path and Domain:
+        yield return new Cookie("scoped", "value", "/api", ".example.com");
+    }
+}
+
+public class MyRequest : IRequestResponse<MyResponse>
+{
+    [CookieCollection]
+    public SessionCookies Session { get; set; }
 }
 ```
 
-### \[Header\]
+**Null handling:**
+- If the property value is `null`, no cookies are added (no error)
+- If a dictionary entry has an empty key, it is skipped
+- If a dictionary entry has a `null` value, the cookie is sent with an empty string value
 
-Property value is sent as an HTTP header. Excluded from body.
+### Conflict Validation
 
-```csharp
-public class ApiRequest : IRequestResponse<ApiResponse>
-{
-    [Header("X-API-Version")]
-    public string Version { get; set; }
+A property **cannot** have both a value attribute and a collection attribute of the same kind:
+- `[Header]` + `[HeaderCollection]` on the same property throws `InvalidOperationException`
+- `[Cookie]` + `[CookieCollection]` on the same property throws `InvalidOperationException`
 
-    [Header("Authorization")]
-    public string Auth { get; set; }
-}
-```
+### `[FormData]`
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `name` | string | HTTP header name (required) |
-
-- Value is converted via `.ToString()`
-- If the property value is `null`, the header is not sent
-
-See [Headers](headers.md) for more details.
-
-### \[HeaderCollection\]
-
-Property contains multiple HTTP headers. Excluded from body.
+Marks a property as a multipart form data field:
 
 ```csharp
-public class ApiRequest : IRequestResponse<ApiResponse>
-{
-    [HeaderCollection]
-    public Dictionary<string, string> CustomHeaders { get; set; }
-}
+[FormData("file")]
+public Stream File { get; set; }
+
+[FormData("description")]
+public string Description { get; set; }
 ```
 
-Supported property types (checked in order):
-1. `IHeaderCollectionConvertible` - custom conversion via interface
-2. `IDictionary` - any dictionary type
-3. `IEnumerable<KeyValuePair<string, string>>` - including `IReadOnlyDictionary<string, string>`
-4. `IEnumerable<KeyValuePair<string, object>>` - values converted via `.ToString()`
+## Body Exclusion
 
-If the property value is `null`, no headers are sent.
+The following attributes cause the property to be **excluded from the request body** during JSON serialization (both System.Text.Json and Newtonsoft.Json):
 
-See [Headers](headers.md) for more details.
-
-### \[FormData\]
-
-Specifies a custom field name for multipart/form-data serialization.
-
-```csharp
-[ContentType(HttpContentType.FormData)]
-public class UploadRequest : IRequestResponse<UploadResponse>
-{
-    [FormData("file")]
-    public Stream FileContent { get; set; }
-
-    [FormData("description")]
-    public string Description { get; set; }
-}
-```
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `name` | string | Form field name |
-
----
-
-## Attribute Behavior Summary
-
-| Attribute | In Body | In Query | In URL Path | In Headers |
-|-----------|---------|----------|-------------|------------|
-| *(none)* | Yes | GET only | No | No |
-| `[PathOnly]` | No | No | Yes | No |
-| `[QueryArg]` | No | Yes | No | No |
-| `[QueryIgnore]` | Yes | No | No | No |
-| `[Header]` | No | No | No | Yes |
-| `[HeaderCollection]` | No | No | No | Yes |
-| `[FormData]` | Yes* | No | No | No |
-
-*\* `[FormData]` controls the field name in form-data serialization, the property is still part of the body.*
+- `[QueryArg]`
+- `[PathOnly]`
+- `[Header]`
+- `[HeaderCollection]`
+- `[Cookie]`
+- `[CookieCollection]`
