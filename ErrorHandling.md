@@ -99,6 +99,35 @@ public class ThrottlingException : Exception
 }
 ```
 
+## DeserializationException
+
+When the HTTP response is successful but the response body cannot be deserialized into the expected type, a `DeserializationException` is thrown. This exception extends `RequestException` and provides the raw response content for debugging.
+
+```csharp
+try
+{
+    var response = await client.GetAsync(request);
+}
+catch (DeserializationException ex)
+{
+    Console.WriteLine($"Failed to deserialize response as {ex.TargetType.Name}");
+    Console.WriteLine($"HTTP {ex.StatusCode}");
+    Console.WriteLine($"Raw content: {ex.Content}");
+    Console.WriteLine($"Parse error: {ex.InnerException.Message}");
+}
+```
+
+```csharp
+public class DeserializationException : RequestException
+{
+    public string Content { get; }       // Raw response body
+    public Type TargetType { get; }      // Type that failed to deserialize
+    // InnerException contains the original deserialization error (JsonException, etc.)
+}
+```
+
+This is useful when an API returns unexpected content (e.g., HTML error page instead of JSON) and you need to inspect the actual response.
+
 ## Custom Error Handlers
 
 Extend `HttpErrorHandler` to customize error mapping:
