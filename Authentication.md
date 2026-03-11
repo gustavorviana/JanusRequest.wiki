@@ -1,4 +1,3 @@
-
 `HttpApiClient` provides built-in methods for common authentication schemes. All methods return the client instance for fluent chaining.
 
 ## Bearer Token
