@@ -132,8 +132,8 @@ Dictionary<string, IEnumerable<string>> allHeaders = response.Headers;
 
 ## Next Steps
 
-- [Request Models](request-models.md) - Learn how to define request/response models
-- [Attributes](attributes.md) - All available attributes
-- [Authentication](authentication.md) - Configure authentication
-- [Error Handling](error-handling.md) - Handle errors and retries
-- [Dependency Injection](dependency-injection.md) - ASP.NET Core integration
+- [Request Models](request-models) - Learn how to define request/response models
+- [Attributes](attributes) - All available attributes
+- [Authentication](authentication) - Configure authentication
+- [Error Handling](error-handling) - Handle errors and retries
+- [Dependency Injection](dependency-injection) - ASP.NET Core integration
