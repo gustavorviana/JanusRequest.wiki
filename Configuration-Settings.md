@@ -1,368 +1,166 @@
-# HttpApiClientSettings Configuration Guide
+Configuration class that controls content serialization, value formatting, request validation, and custom deserializers.
 
-The `HttpApiClientSettings` class provides comprehensive configuration options for customizing the behavior of your HTTP API client. This guide covers all available settings and their usage.
+## Properties
 
-## Basic Configuration
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `DefaultMediaType` | `string` | `HttpContentType.Json` | Default media type used when no `[ContentType]` attribute is specified on the request. |
+| `ValidateRequest` | `bool` | `true` | Validates request models using `DataAnnotations` before sending. |
+| `LogResponseHeadersOnError` | `bool` | `false` | Includes response headers in error logs. Disabled by default to avoid noisy logs and sensitive data exposure. |
+| `DateTimeFormat` | `string` | `"yyyy-MM-dd HH:mm:ss"` | Format string for `DateTime` serialization. |
+| `TimeFormat` | `string` | `"HH:mm:ss"` | Format string for `TimeSpan` serialization. |
+| `FormatProvider` | `IFormatProvider` | `CultureInfo.InvariantCulture` | Format provider used for converting values to strings. Cannot be null. |
+
+> `DefaultContentType` is obsolete — use `DefaultMediaType` instead.
+
+## Default Instance
+
+`HttpApiClientSettings.Default` is a static instance used by `HttpApiClient` when no specific settings are provided. You can replace it globally:
 
 ```csharp
-var settings = new HttpApiClientSettings()
-    .SetHandlers(new ThrottleRecoveryHandler(), new HttpErrorHandler())
-    .SetContentBuilder(new JsonContentTranslator(), new XmlContentTranslator());
-
-settings.DefaultContentType = HttpContentType.Json;
-settings.DateTimeFormat = "yyyy-MM-dd HH:mm:ss";
-
-var client = new HttpApiClient("https://api.example.com")
+HttpApiClientSettings.Default = new HttpApiClientSettings
 {
-    Settings = settings
+    DefaultMediaType = HttpContentType.Xml,
+    ValidateRequest = false
 };
 ```
 
-## Content Type Configuration
+## Content Translators
 
-### Default Content Translators
+By default, four content translators are registered: JSON, XML, FormData, and FormUrlEncoded. See [Content Types](content-types.md) for details.
 
-The library includes built-in support for multiple content types:
+### Override a translator
 
 ```csharp
-var settings = new HttpApiClientSettings()
-    .SetContentBuilder(
-        new JsonContentTranslator(),           // application/json
-        new XmlContentTranslator(),            // application/xml
-        new FormDataContentTranslator(),       // multipart/form-data
-        new FormUrlEncodedContentTranslator()  // application/x-www-form-urlencoded
-    );
+var settings = new HttpApiClientSettings();
+settings.SetContentBuilder(new MyCustomJsonTranslator());
 ```
 
-### Setting Default Content Type
+### Register globally
+
+Affects all future `HttpApiClientSettings` instances:
 
 ```csharp
-// Set JSON as default (recommended)
-settings.DefaultContentType = HttpContentType.Json;
-
-// Or use XML as default
-settings.DefaultContentType = HttpContentType.Xml;
-
-// Or form data
-settings.DefaultContentType = HttpContentType.FormData;
+HttpApiClientSettings.RegisterGlobalContentTranslator(
+    "application/json",
+    () => new NewtonsoftJsonContentTranslator());
 ```
 
-### Custom Content Translators
-
-You can create custom content translators by inheriting from `ContentTypeTranslator`:
+Pass `null` as the factory to remove a global override:
 
 ```csharp
-public class CustomContentTranslator : ContentTypeTranslator
+HttpApiClientSettings.RegisterGlobalContentTranslator("application/json", null);
+```
+
+## Response Handlers
+
+Handlers process HTTP responses for error mapping and recovery. See [Response Handlers](handlers.md) for full details.
+
+```csharp
+var settings = new HttpApiClientSettings();
+settings.SetHandlers(new HttpErrorHandler(), new ThrottleRecoveryHandler());
+```
+
+## Custom Deserializers
+
+Override how a response type is deserialized from the HTTP response.
+
+### Via attribute (recommended)
+
+```csharp
+[ResponseDeserializer(typeof(CsvDeserializer))]
+public class CsvResponse
 {
-    public override HttpContentType ContentType => HttpContentType.Json; // or custom type
-    
-    public override HttpContent Parse(object content)
-    {
-        // Custom serialization logic
-        var customJson = CustomSerializer.Serialize(content);
-        return new StringContent(customJson, Encoding.UTF8, "application/json");
-    }
-    
-    public override string Serialize(object content)
-    {
-        return CustomSerializer.Serialize(content);
-    }
-    
-    public override TResponse Deserialize<TResponse>(string response)
-    {
-        return CustomSerializer.Deserialize<TResponse>(response);
-    }
+    public List<string[]> Rows { get; set; }
 }
 
-// Register custom translator
-settings.SetContentBuilder(new CustomContentTranslator());
-```
-
-## HTTP Response Handlers
-
-### Built-in Handlers
-
-#### Error Handler
-Handles HTTP error responses and maps them to exceptions:
-
-```csharp
-settings.SetHandlers(new HttpErrorHandler());
-
-// Handles:
-// - 401 Unauthorized -> UnauthorizedAccessException
-// - 429 Too Many Requests -> ThrottlingException
-// - Other errors -> RequestException
-```
-
-#### Throttling Recovery Handler
-Automatically retries requests when rate limited:
-
-```csharp
-settings.SetHandlers(new ThrottleRecoveryHandler());
-
-// Automatically:
-// - Waits for the time specified in Retry-After header
-// - Retries the original request
-// - Handles 429 status codes
-```
-
-#### Combined Handlers
-Use multiple handlers for comprehensive error handling:
-
-```csharp
-settings.SetHandlers(
-    new ThrottleRecoveryHandler(),  // Try to recover first
-    new HttpErrorHandler()          // Then handle remaining errors
-);
-```
-
-### Custom Handlers
-
-#### Custom Error Handler
-```csharp
-public class CustomErrorHandler : IHttpHandlerBase
+public class CsvDeserializer : IResponseDeserializer<CsvResponse>
 {
-    public bool CanHandle(HttpResponseMessage response)
-    {
-        return response.StatusCode == HttpStatusCode.BadRequest;
-    }
-    
-    public async Task<Exception> MapExceptionAsync(HttpResponseMessage response)
+    public async Task<CsvResponse> DeserializeAsync(
+        HttpResponseMessage response, HttpApiClientSettings settings)
     {
         var content = await response.Content.ReadAsStringAsync();
-        return new CustomBadRequestException(content);
+        // parse CSV...
+        return new CsvResponse { Rows = rows };
     }
 }
 ```
 
-#### Custom Recovery Handler
+### Via settings
+
 ```csharp
-public class AuthTokenRecoveryHandler : IHttpRecoveryHandler
+settings.AddDeserializer<CsvResponse, CsvDeserializer>();
+```
+
+### Resolution priority
+
+1. `[ResponseDeserializer]` attribute on the response type
+2. `IRequestResponse<TResponse, TDeserializer>` interface *(obsolete)*
+3. Manual registration via `AddDeserializer`
+
+Use `ClearDeserializerTypeCache()` after modifying deserializer registrations at runtime.
+
+## Value Formatting
+
+`ContentToString` is the central method for converting property values to strings. It is used consistently across all non-body contexts:
+
+- **URL path placeholders** — `{id}` in `/api/users/{id}`
+- **Query string parameters** — `[QueryArg]` properties
+- **HTTP headers** — `[Header]` property values
+- **HTTP cookies** — `[Cookie]` property values
+
+This means `DateTimeFormat`, `TimeFormat`, and `FormatProvider` apply uniformly to query parameters, headers, and cookies.
+
+### Conversion rules
+
+| Type | Behavior |
+|------|----------|
+| `DateTime` | Formatted with `DateTimeFormat` |
+| `DateTimeOffset` | Formatted with `FormatProvider` |
+| `TimeSpan` | Formatted with `TimeFormat` |
+| `IConvertible` | Formatted with `FormatProvider` |
+| Others | `.ToString()` |
+| `null` | Returns `null` |
+
+### Example
+
+```csharp
+var settings = new HttpApiClientSettings
 {
-    public bool CanHandle(HttpResponseMessage response)
-    {
-        return response.StatusCode == HttpStatusCode.Unauthorized;
-    }
-    
-    public async Task<HttpResponseMessage> RecoverAsync(HttpRecoveryContext context)
-    {
-        // Refresh authentication token
-        var newToken = await RefreshTokenAsync();
-        
-        // Update request with new token
-        context.Request.Headers.Authorization = 
-            new AuthenticationHeaderValue("Bearer", newToken);
-        
-        // Retry request
-        return await context.ResendAsync();
-    }
-}
-```
-
-## Format Configuration
-
-### Date and Time Formatting
-
-```csharp
-// Configure DateTime serialization format
-settings.DateTimeFormat = "yyyy-MM-dd HH:mm:ss";     // Default
-settings.DateTimeFormat = "yyyy-MM-ddTHH:mm:ssZ";    // ISO 8601
-settings.DateTimeFormat = "MM/dd/yyyy HH:mm:ss";     // US format
-
-// Configure TimeSpan serialization format
-settings.TimeFormat = "HH:mm:ss";                    // Default
-settings.TimeFormat = @"hh\:mm\:ss";                 // Custom format
-```
-
-### Culture and Formatting
-
-```csharp
-using System.Globalization;
-
-// Use specific culture for number formatting
-settings.FormatProvider = CultureInfo.InvariantCulture;  // Default
-settings.FormatProvider = CultureInfo.GetCultureInfo("en-US");
-settings.FormatProvider = CultureInfo.GetCultureInfo("pt-BR");
-
-// Custom format provider
-settings.FormatProvider = new CustomFormatProvider();
-```
-
-## Global vs Instance Settings
-
-### Global Default Settings
-
-```csharp
-// Set global default settings for all new clients
-HttpApiClientSettings.Default = new HttpApiClientSettings()
-    .SetHandlers(new ThrottleRecoveryHandler())
-    .SetContentBuilder(new JsonContentTranslator());
-
-HttpApiClientSettings.Default.DefaultContentType = HttpContentType.Json;
-
-// All new clients will use these settings by default
-var client1 = new HttpApiClient("https://api1.example.com");
-var client2 = new HttpApiClient("https://api2.example.com");
-```
-
-### Instance-Specific Settings
-
-```csharp
-// Create custom settings for specific client
-var customSettings = new HttpApiClientSettings()
-    .SetHandlers(new CustomErrorHandler())
-    .SetContentBuilder(new XmlContentTranslator());
-
-var xmlClient = new HttpApiClient("https://xml-api.example.com")
-{
-    Settings = customSettings
+    DateTimeFormat = "yyyy-MM-dd",
+    TimeFormat = "HH:mm",
+    FormatProvider = CultureInfo.InvariantCulture
 };
+
+settings.ContentToString(DateTime.Now);           // "2024-01-15"
+settings.ContentToString(TimeSpan.FromHours(2));  // "02:00"
 ```
 
-## Advanced Configuration Examples
+```csharp
+// DateTime formatting applies to headers and cookies too
+[Request("/api/data", Method = "GET")]
+public class MyRequest : IRequestResponse<MyResponse>
+{
+    [Header("X-Request-Date")]
+    public DateTime RequestDate { get; set; }
 
-### Multi-Format API Client
+    [Cookie("last-visit")]
+    public DateTime LastVisit { get; set; }
+
+    [QueryArg("since")]
+    public DateTime Since { get; set; }
+}
+
+// With DateTimeFormat = "yyyy-MM-dd", all three produce: "2024-01-15"
+```
+
+## Fluent API
+
+All configuration methods return `this` for chaining:
 
 ```csharp
 var settings = new HttpApiClientSettings()
-    .SetContentBuilder(
-        new CustomProtobufTranslator()  // Custom translator
-    )
-    .SetHandlers(
-        new ThrottleRecoveryHandler(),  // Rate limiting
-    );
-
-settings.DefaultContentType = HttpContentType.Json;
-settings.DateTimeFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
-settings.FormatProvider = CultureInfo.InvariantCulture;
-```
-
-### Environment-Specific Configuration
-
-```csharp
-public static class ApiClientFactory
-{
-    public static HttpApiClient CreateClient(string environment)
-    {
-        var settings = new HttpApiClientSettings();
-        
-        switch (environment.ToLower())
-        {
-            case "development":
-                settings.SetHandlers(new VerboseErrorHandler());
-                break;
-                
-            case "production":
-                settings.SetHandlers(
-                    new ThrottleRecoveryHandler(),
-                    new CircuitBreakerHandler(),
-                    new HttpErrorHandler()
-                );
-                break;
-                
-            case "testing":
-                settings.SetHandlers(new MockResponseHandler());
-                break;
-        }
-        
-        return new HttpApiClient(GetApiUrl(environment))
-        {
-            Settings = settings
-        };
-    }
-}
-```
-
-## Configuration Best Practices
-
-### 1. Use Appropriate Handlers for Your Use Case
-
-```csharp
-// For public APIs with rate limiting
-settings.SetHandlers(
-    new ThrottleRecoveryHandler(),
-    new HttpErrorHandler()
-);
-
-// For APIs with token expiration
-settings.SetHandlers(
-    new TokenRefreshHandler(),
-    new ThrottleRecoveryHandler(),
-    new HttpErrorHandler()
-);
-
-// For internal APIs with circuit breaker pattern
-settings.SetHandlers(
-    new CircuitBreakerHandler(),
-    new HttpErrorHandler()
-);
-```
-
-### 2. Configure Content Types Based on API Requirements
-
-```csharp
-// JSON-only API
-settings.SetContentBuilder(new JsonContentTranslator());
-settings.DefaultContentType = HttpContentType.Json;
-
-// Mixed content API
-settings.SetContentBuilder(
-    new JsonContentTranslator(),
-    new XmlContentTranslator(),
-    new FormDataContentTranslator()
-);
-```
-
-### 3. Set Appropriate DateTime Formats
-
-```csharp
-// For APIs expecting ISO 8601
-settings.DateTimeFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
-
-// For APIs with custom date format
-settings.DateTimeFormat = "MM/dd/yyyy HH:mm:ss";
-
-// For APIs expecting Unix timestamps
-settings.DateTimeFormat = "custom"; // Handle in custom translator
-```
-
-### 4. Use Global Settings for Common Configuration
-
-```csharp
-// Set once at application startup
-HttpApiClientSettings.Default = new HttpApiClientSettings()
-    .SetHandlers(new ThrottleRecoveryHandler(), new HttpErrorHandler())
-    .SetContentBuilder(new JsonContentTranslator());
-
-// All clients inherit these settings
-var userClient = new HttpApiClient("https://api.example.com/users");
-var orderClient = new HttpApiClient("https://api.example.com/orders");
-```
-
-## Troubleshooting
-
-### Common Configuration Issues
-
-1. **Handler Order Matters**: Recovery handlers should come before error handlers
-2. **Content Type Conflicts**: Ensure the correct translator is registered for your content type
-3. **Global Settings**: Changes to `HttpApiClientSettings.Default` only affect new client instances
-4. **DateTime Formatting**: Use culture-invariant formats for API compatibility
-
-### Debugging Configuration
-
-```csharp
-// Enable detailed logging
-var settings = new HttpApiClientSettings()
-    .SetHandlers(new LoggingHandler(), new HttpErrorHandler());
-
-public class LoggingHandler : IHttpHandlerBase
-{
-    public bool CanHandle(HttpResponseMessage response) => true;
-    
-    public void LogRequest(HttpRequestMessage request)
-    {
-        Console.WriteLine($"Request: {request.Method} {request.RequestUri}");
-        // Log headers, content, etc.
-    }
-}
+    .SetHandlers(new HttpErrorHandler(), new ThrottleRecoveryHandler())
+    .SetContentBuilder(new MyJsonTranslator())
+    .ClearDeserializerTypeCache();
 ```
