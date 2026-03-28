@@ -1,358 +1,529 @@
-`HttpApiClient` is the main entry point for making REST API requests. It provides automatic serialization/deserialization, fluent authentication, error handling, and recovery mechanisms. `IHttpApiClient` is the interface abstraction for dependency injection and testability.
-
----
-
 ## Table of Contents
 
-- [IHttpApiClient Interface](#ihttpapiclient-interface)
-- [Constructors](#constructors)
-- [Properties](#properties)
+- [Interface Hierarchy](#interface-hierarchy)
+- [IHttpApiClientBase](#ihttpapiclientbase)
+  - [Properties](#ihttpapiclientbase-properties)
+  - [Authentication Methods](#ihttpapiclientbase-authentication-methods)
+- [IHttpApiClient](#ihttpapiclient)
+  - [Authentication Chaining](#ihttpapiclient-authentication-chaining)
+  - [GET Methods](#get-methods)
+  - [POST Methods](#post-methods)
+  - [PUT Methods](#put-methods)
+  - [DELETE Methods](#delete-methods)
+  - [PATCH Methods](#patch-methods)
+  - [Send Methods](#send-methods)
+  - [Raw / Untyped Methods](#raw--untyped-methods)
+- [IHttpApiDataClient](#ihttpapidataclient)
+  - [Authentication Chaining](#ihttpapidataclient-authentication-chaining)
+  - [GetDataAsync](#getdataasync)
+  - [PostDataAsync](#postdataasync)
+  - [PutDataAsync](#putdataasync)
+  - [DeleteDataAsync](#deletedataasync)
+  - [PatchDataAsync](#patchdataasync)
+  - [SendDataAsync](#senddataasync)
+  - [Synchronous Wrappers](#synchronous-wrappers)
+- [HttpApiClient (Concrete Class)](#httpapiclient-concrete-class)
+  - [Constructors](#constructors)
+  - [Properties](#properties)
+- [HttpRequestInfo](#httprequestinfo)
+  - [Per-Request Timeout](#per-request-timeout)
+  - [Per-Request Authenticator](#per-request-authenticator)
 - [Authentication](#authentication)
-- [Request Methods](#request-methods)
-  - [GET (without body)](#get-without-body)
-  - [GET, POST, PUT, DELETE, PATCH (with body)](#get-post-put-delete-patch-with-body)
-  - [SendAsync (custom method)](#sendasync-custom-method)
-  - [Raw HTTP Access](#raw-http-access)
-- [Lifecycle and Disposal](#lifecycle-and-disposal)
-- [Using IHttpApiClient for Testing](#using-ihttpapiclient-for-testing)
+- [Lifecycle & Disposal](#lifecycle--disposal)
+- [Dependency Injection](#dependency-injection)
+- [Testing](#testing)
 
----
+## Interface Hierarchy
 
-## IHttpApiClient Interface
+`HttpApiClient` implements two interfaces that share a common base:
 
-`IHttpApiClient` exposes all the public members of `HttpApiClient` as an interface, enabling:
-- **Dependency Injection** — register `IHttpApiClient` in your DI container
-- **Unit Testing** — mock `IHttpApiClient` with NSubstitute, Moq, or any mocking framework
-- **Abstraction** — decouple your code from the concrete implementation
+```
+IHttpApiClientBase (common properties + auth)
+    |
+    +-- IHttpApiClient       (returns RestApiResponse<T>)
+    |
+    +-- IHttpApiDataClient   (returns Task<T> directly, throws on error)
+```
+
+Both interfaces are implemented by the single `HttpApiClient` class. Choose the interface based on how you want to handle errors:
+
+| Interface | Return Type | Error Handling |
+|---|---|---|
+| `IHttpApiClient` | `RestApiResponse<TResponse>` | Caller inspects `Status` property |
+| `IHttpApiDataClient` | `TResponse` | Throws `RequestException` on non-2xx |
+
+## IHttpApiClientBase
+
+Base interface shared by both `IHttpApiClient` and `IHttpApiDataClient`. Extends `IDisposable`.
+
+### IHttpApiClientBase Properties
+
+| Property | Type | Description |
+|---|---|---|
+| `Settings` | `HttpApiClientSettings` | Controls serialization, content types, handlers, and authenticator. |
+| `Logger` | `IHttpApiClientLogger` | Logger for requests, responses, and errors. |
+| `Url` | `string` | Base URL for all requests. |
+| `DefaultArgs` | `UrlQueryBuilder` | Default query parameters added to all requests. |
+| `DefaultHeaders` | `HttpRequestHeaders` | Default headers sent with all requests. |
+
+### IHttpApiClientBase Authentication Methods
+
+All authentication methods return `IHttpApiClientBase` and support fluent chaining:
+
+```csharp
+IHttpApiClientBase SetBasicAuthentication(string username, string password);
+IHttpApiClientBase SetBearerAuthentication(string token);
+IHttpApiClientBase SetApiKeyAuthentication(string apiKey, string headerName = "X-API-Key");
+IHttpApiClientBase SetAuthentication(string scheme, string value);
+IHttpApiClientBase ClearAuthentication();
+```
+
+## IHttpApiClient
+
+Extends `IHttpApiClientBase`. All request methods return `Task<RestApiResponse<TResponse>>` -- the caller is responsible for checking the response status.
+
+### IHttpApiClient Authentication Chaining
+
+Authentication methods on `IHttpApiClient` return `IHttpApiClient` (not `IHttpApiClientBase`), enabling fluent chaining without casting:
+
+```csharp
+IHttpApiClient client = new HttpApiClient("https://api.example.com");
+client
+    .SetBearerAuthentication("my-token")
+    .SetApiKeyAuthentication("key-123");
+```
+
+### GET Methods
+
+```csharp
+Task<RestApiResponse<TResponse>> GetAsync<TResponse>(string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<RestApiResponse<TResponse>> GetAsync<TResponse>(HttpRequestInfo info, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<RestApiResponse<TResponse>> GetAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<RestApiResponse<TResponse>> GetAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### POST Methods
+
+```csharp
+Task<RestApiResponse<TResponse>> PostAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<RestApiResponse<TResponse>> PostAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### PUT Methods
+
+```csharp
+Task<RestApiResponse<TResponse>> PutAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<RestApiResponse<TResponse>> PutAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### DELETE Methods
+
+```csharp
+Task<RestApiResponse<TResponse>> DeleteAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<RestApiResponse<TResponse>> DeleteAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### PATCH Methods
+
+```csharp
+Task<RestApiResponse<TResponse>> PatchAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<RestApiResponse<TResponse>> PatchAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### Send Methods
+
+Generic send methods that accept an explicit HTTP method:
+
+```csharp
+// Explicit HTTP method string + body + info
+Task<RestApiResponse<TResponse>> SendAsync<TResponse>(string httpMethod, IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+// Explicit HTTP method string + body + URL
+Task<RestApiResponse<TResponse>> SendAsync<TResponse>(string httpMethod, IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+// Body + path + method (defaults to GET)
+Task<RestApiResponse<TResponse>> SendAsync<TResponse>(IRequestResponse<TResponse> body, string path, string method = "GET", CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+// Body + info (uses body attributes for method/path)
+Task<RestApiResponse<TResponse>> SendAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+// Info only, no body
+Task<RestApiResponse<TResponse>> SendAsync<TResponse>(HttpRequestInfo info, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### Raw / Untyped Methods
+
+```csharp
+// Untyped response (no deserialization of body)
+Task<RestApiResponse> SendRequestAsync(object body, HttpRequestInfo info = null, CancellationToken cancellationToken = default);
+
+// Raw HttpResponseMessage
+Task<HttpResponseMessage> SendHttpRequestAsync(object body, HttpRequestInfo info = null, CancellationToken cancellationToken = default);
+```
+
+## IHttpApiDataClient
+
+Extends `IHttpApiClientBase`. All request methods return `Task<TResponse>` directly -- the deserialized response object. On non-2xx status codes, a `RequestException` is thrown automatically. On `204 No Content`, methods return `null`.
+
+For a dedicated reference page with examples, see [IHttpApiDataClient Reference](./IHttpApiDataClient-Reference.md).
+
+### IHttpApiDataClient Authentication Chaining
+
+Authentication methods return `IHttpApiDataClient`, preserving the interface type through fluent chains:
+
+```csharp
+IHttpApiDataClient client = new HttpApiClient("https://api.example.com");
+client
+    .SetBearerAuthentication("my-token")
+    .SetApiKeyAuthentication("key-123");
+// result is still IHttpApiDataClient
+```
+
+### GetDataAsync
+
+```csharp
+Task<TResponse> GetDataAsync<TResponse>(string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> GetDataAsync<TResponse>(HttpRequestInfo info, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> GetDataAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> GetDataAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### PostDataAsync
+
+```csharp
+Task<TResponse> PostDataAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> PostDataAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### PutDataAsync
+
+```csharp
+Task<TResponse> PutDataAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> PutDataAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### DeleteDataAsync
+
+```csharp
+Task<TResponse> DeleteDataAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> DeleteDataAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### PatchDataAsync
+
+```csharp
+Task<TResponse> PatchDataAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> PatchDataAsync<TResponse>(IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### SendDataAsync
+
+```csharp
+Task<TResponse> SendDataAsync<TResponse>(string httpMethod, IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> SendDataAsync<TResponse>(string httpMethod, IRequestResponse<TResponse> body, string url, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> SendDataAsync<TResponse>(IRequestResponse<TResponse> body, string path, string method = "GET", CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> SendDataAsync<TResponse>(IRequestResponse<TResponse> body, HttpRequestInfo info = null, CancellationToken cancellationToken = default)
+    where TResponse : class;
+
+Task<TResponse> SendDataAsync<TResponse>(HttpRequestInfo info, CancellationToken cancellationToken = default)
+    where TResponse : class;
+```
+
+### Synchronous Wrappers
+
+Extension methods on `IHttpApiDataClient` (defined in `HttpClientDataExtension`). These block the calling thread via `GetAwaiter().GetResult()`.
+
+> **Warning:** Sync wrappers may deadlock in environments with a `SynchronizationContext` (WPF, WinForms, legacy ASP.NET). Prefer async methods when possible.
+
+| Sync Method | Async Equivalent |
+|---|---|
+| `GetData<T>(string url)` | `GetDataAsync<T>(url)` |
+| `GetData<T>(HttpRequestInfo info)` | `GetDataAsync<T>(info)` |
+| `GetData<T>(IRequestResponse<T> body, HttpRequestInfo info = null)` | `GetDataAsync<T>(body, info)` |
+| `GetData<T>(IRequestResponse<T> body, string url)` | `GetDataAsync<T>(body, url)` |
+| `PostData<T>(IRequestResponse<T> body, HttpRequestInfo info = null)` | `PostDataAsync<T>(body, info)` |
+| `PostData<T>(IRequestResponse<T> body, string url)` | `PostDataAsync<T>(body, url)` |
+| `PutData<T>(IRequestResponse<T> body, HttpRequestInfo info = null)` | `PutDataAsync<T>(body, info)` |
+| `PutData<T>(IRequestResponse<T> body, string url)` | `PutDataAsync<T>(body, url)` |
+| `DeleteData<T>(IRequestResponse<T> body, HttpRequestInfo info = null)` | `DeleteDataAsync<T>(body, info)` |
+| `DeleteData<T>(IRequestResponse<T> body, string url)` | `DeleteDataAsync<T>(body, url)` |
+| `PatchData<T>(IRequestResponse<T> body, HttpRequestInfo info = null)` | `PatchDataAsync<T>(body, info)` |
+| `PatchData<T>(IRequestResponse<T> body, string url)` | `PatchDataAsync<T>(body, url)` |
+| `SendData<T>(string method, IRequestResponse<T> body, HttpRequestInfo info = null)` | `SendDataAsync<T>(method, body, info)` |
+| `SendData<T>(string method, IRequestResponse<T> body, string url)` | `SendDataAsync<T>(method, body, url)` |
+| `SendData<T>(IRequestResponse<T> body, string path, string method = "GET")` | `SendDataAsync<T>(body, path, method)` |
+| `SendData<T>(IRequestResponse<T> body, HttpRequestInfo info = null)` | `SendDataAsync<T>(body, info)` |
+| `SendData<T>(HttpRequestInfo info)` | `SendDataAsync<T>(info)` |
+
+## HttpApiClient (Concrete Class)
+
+`HttpApiClient` implements both `IHttpApiClient` and `IHttpApiDataClient`. It is the single concrete class for all HTTP operations.
+
+### Constructors
+
+```csharp
+// Creates a new HttpClient internally (disposed when HttpApiClient is disposed)
+public HttpApiClient(string url = null);
+
+// Creates a new HttpClient with a custom HttpMessageHandler
+public HttpApiClient(string url, HttpMessageHandler handler);
+
+// Uses an existing HttpClient (caller controls disposal via disposeHttpClient flag)
+public HttpApiClient(HttpClient httpClient, bool disposeHttpClient = false);
+```
+
+### Properties
+
+| Property | Type | Description |
+|---|---|---|
+| `Settings` | `HttpApiClientSettings` | Serialization, handlers, authenticator. Defaults to `HttpApiClientSettings.Default`. Cannot be null. |
+| `Logger` | `IHttpApiClientLogger` | Request/response logger. Null by default (no logging). |
+| `Url` | `string` | Base URL. When `HttpRequestInfo.Path` starts with `http://` or `https://`, the base URL is ignored. |
+| `DefaultArgs` | `UrlQueryBuilder` | Query parameters appended to every request. |
+| `DefaultHeaders` | `HttpRequestHeaders` | Headers sent with every request. |
+
+## HttpRequestInfo
+
+`HttpRequestInfo` encapsulates per-request configuration: method, path, query parameters, headers, cookies, timeout, and authenticator.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `Method` | `string` | `null` | HTTP method (GET, POST, PUT, DELETE, PATCH, etc.). |
+| `Path` | `string` | `null` | URL path. Absolute URLs (`http://`/`https://`) bypass the client base URL. |
+| `Query` | `UrlQueryBuilder` | `new()` | Query parameters for this request. |
+| `Headers` | `NameValueCollection` | `new()` | Additional headers for this request. |
+| `Cookies` | `CookieCollection` | `new()` | Cookies for this request. |
+| `Timeout` | `TimeSpan?` | `null` | Per-request timeout override. |
+| `Authenticator` | `IHttpAuthenticator` | `null` | Per-request authenticator override. |
+| `AllowNonStandardBody` | `NonStandardBodyMethods` | `None` | Allows body on GET/DELETE requests. |
+
+`HttpRequestInfo` supports deep cloning via `Clone(string method = null)`.
+
+### Per-Request Timeout
+
+The `Timeout` property overrides the global `HttpClient.Timeout` for a single request. When `null`, the global timeout applies.
+
+Internally, `HttpApiClient` creates a linked `CancellationTokenSource` with `CancelAfter` set to the specified timeout, so the request is cancelled via the standard cancellation mechanism.
 
 ```csharp
 using JanusRequest;
 
-public interface IHttpApiClient : IDisposable
+var client = new HttpApiClient("https://api.example.com");
+
+// This request has a 5-second timeout, regardless of HttpClient.Timeout
+var info = new HttpRequestInfo
 {
-    HttpApiClientSettings Settings { get; set; }
-    IHttpApiClientLogger Logger { get; set; }
-    string Url { get; set; }
-    UrlQueryBuilder DefaultArgs { get; set; }
-    HttpRequestHeaders DefaultHeaders { get; }
+    Path = "/api/slow-endpoint",
+    Method = "GET",
+    Timeout = TimeSpan.FromSeconds(5)
+};
 
-    // Authentication
-    HttpApiClient SetBasicAuthentication(string username, string password);
-    HttpApiClient SetBearerAuthentication(string token);
-    HttpApiClient SetApiKeyAuthentication(string apiKey, string headerName = "X-API-Key");
-    HttpApiClient SetAuthentication(string scheme, string value);
-    HttpApiClient ClearAuthentication();
+var response = await client.GetAsync<MyResponse>(info);
+// Throws TaskCanceledException/OperationCanceledException if the request exceeds 5 seconds
+```
 
-    // Request methods (async)
-    Task<RestApiResponse<TResponse>> GetAsync<TResponse>(string url, ...) where TResponse : class;
-    Task<RestApiResponse<TResponse>> GetAsync<TResponse>(HttpRequestInfo info, ...) where TResponse : class;
-    Task<RestApiResponse<TResponse>> GetAsync<TResponse>(IRequestResponse<TResponse> body, ...) where TResponse : class;
-    Task<RestApiResponse<TResponse>> PostAsync<TResponse>(...) where TResponse : class;
-    Task<RestApiResponse<TResponse>> PutAsync<TResponse>(...) where TResponse : class;
-    Task<RestApiResponse<TResponse>> DeleteAsync<TResponse>(...) where TResponse : class;
-    Task<RestApiResponse<TResponse>> PatchAsync<TResponse>(...) where TResponse : class;
-    Task<RestApiResponse<TResponse>> SendAsync<TResponse>(...) where TResponse : class;
-    Task<RestApiResponse> SendRequestAsync(object body, ...);
-    Task<HttpResponseMessage> SendHttpRequestAsync(object body, ...);
+### Per-Request Authenticator
+
+The `Authenticator` property overrides `HttpApiClientSettings.Authenticator` for a single request. This is useful when different endpoints require different authentication strategies.
+
+The authenticator implements `IHttpAuthenticator`:
+
+```csharp
+public interface IHttpAuthenticator
+{
+    Task AuthenticateAsync(HttpRequestMessage request, HttpClient httpClient);
+    Task<bool> HandleUnauthorizedAsync(HttpRequestMessage request, HttpResponseMessage response, HttpClient httpClient);
 }
 ```
 
----
+The flow is:
 
-## Constructors
+1. Before the request is sent, `AuthenticateAsync` is called to apply credentials.
+2. If the response is `401 Unauthorized` or `403 Forbidden`, `HandleUnauthorizedAsync` is called.
+3. If `HandleUnauthorizedAsync` returns `true`, the request is retried once with the updated credentials.
 
-### With base URL (creates its own HttpClient)
-
-```csharp
-using var client = new HttpApiClient("https://api.example.com");
-```
-
-The internal `HttpClient` is disposed when the `HttpApiClient` is disposed.
-
-### With base URL and custom handler
+Resolution order: `HttpRequestInfo.Authenticator` > `HttpApiClientSettings.Authenticator` > no authenticator.
 
 ```csharp
-var handler = new HttpClientHandler
+using JanusRequest;
+
+var client = new HttpApiClient("https://api.example.com");
+
+// Global authenticator via settings
+client.Settings.Authenticator = new BearerTokenAuthenticator("global-token", async (req, res, http) =>
 {
-    AutomaticDecompression = DecompressionMethods.GZip
-};
-using var client = new HttpApiClient("https://api.example.com", handler);
-```
+    // refresh logic
+    return true;
+});
 
-### With existing HttpClient
-
-```csharp
-var httpClient = new HttpClient { BaseAddress = new Uri("https://api.example.com") };
-
-// Client does NOT own the HttpClient (default)
-var client1 = new HttpApiClient(httpClient);
-
-// Client owns the HttpClient and will dispose it
-var client2 = new HttpApiClient(httpClient, disposeHttpClient: true);
-```
-
----
-
-## Properties
-
-| Property | Type | Description |
-|---|---|---|
-| `Settings` | `HttpApiClientSettings` | Controls serialization, handlers, content types, and validation. Throws `ArgumentNullException` if set to null. |
-| `Logger` | `IHttpApiClientLogger` | Optional logger for request/response/error lifecycle hooks. |
-| `Url` | `string` | Base URL for API requests. Set automatically from constructor or `HttpClient.BaseAddress`. |
-| `DefaultArgs` | `UrlQueryBuilder` | Default query parameters added to every request. |
-| `DefaultHeaders` | `HttpRequestHeaders` | Default HTTP headers sent with every request (from the underlying `HttpClient`). |
-
-```csharp
-var client = new HttpApiClient("https://api.example.com")
+// Per-request override
+var info = new HttpRequestInfo
 {
-    Settings = new HttpApiClientSettings
+    Path = "/api/admin/resource",
+    Method = "GET",
+    Authenticator = new BearerTokenAuthenticator("admin-token", async (req, res, http) =>
     {
-        DateTimeFormat = "yyyy-MM-ddTHH:mm:ssZ",
-        ValidateRequest = true
-    },
-    Logger = new ConsoleLogger()
+        // admin-specific refresh logic
+        return true;
+    })
 };
 
-// Add default query params to all requests
-client.DefaultArgs.Set("api_version", "2");
-
-// Add default headers
-client.DefaultHeaders.Add("X-Client-Version", "1.0");
+var response = await client.GetAsync<AdminResponse>(info);
+// Uses the per-request admin authenticator, not the global one
 ```
-
----
 
 ## Authentication
 
-All authentication methods return `this` for fluent chaining.
+`HttpApiClient` provides built-in authentication methods that set headers on the underlying `HttpClient`:
+
+| Method | Header Set |
+|---|---|
+| `SetBasicAuthentication(user, pass)` | `Authorization: Basic {base64}` |
+| `SetBearerAuthentication(token)` | `Authorization: Bearer {token}` |
+| `SetApiKeyAuthentication(key, header)` | `{header}: {key}` (default: `X-API-Key`) |
+| `SetAuthentication(scheme, value)` | `Authorization: {scheme} {value}` |
+| `ClearAuthentication()` | Removes `Authorization` header |
+
+All methods return the same client instance for fluent chaining. The return type matches the interface through which the method was called (`IHttpApiClient`, `IHttpApiDataClient`, or `IHttpApiClientBase`).
+
+For dynamic authentication (token refresh, OAuth flows), use `IHttpAuthenticator` via `HttpApiClientSettings.Authenticator` or `HttpRequestInfo.Authenticator`.
+
+## Lifecycle & Disposal
+
+`HttpApiClient` implements `IDisposable`. Whether the underlying `HttpClient` is disposed depends on the constructor used:
+
+| Constructor | Disposes HttpClient? |
+|---|---|
+| `HttpApiClient(string url)` | Yes (created internally) |
+| `HttpApiClient(string url, HttpMessageHandler handler)` | Yes (created internally) |
+| `HttpApiClient(HttpClient httpClient, bool disposeHttpClient = false)` | Only if `disposeHttpClient` is `true` |
+
+When using DI with `AddJanusRequestClient`, the `HttpClient` is managed by `IHttpClientFactory` and is not disposed by `HttpApiClient`.
+
+## Dependency Injection
+
+`AddJanusRequestClient` registers `HttpApiClient` as a typed client via `IHttpClientFactory` and also registers both interface aliases:
 
 ```csharp
-// Bearer token (OAuth 2.0 / JWT)
-var client = new HttpApiClient("https://api.example.com")
-    .SetBearerAuthentication("eyJhbGci...");
+using JanusRequest;
+using JanusRequest.Extensions.DependencyInjection;
+using JanusRequest.HttpHandlers;
+using Microsoft.Extensions.DependencyInjection;
 
-// HTTP Basic
-var client = new HttpApiClient("https://api.example.com")
-    .SetBasicAuthentication("username", "password");
-
-// API key via custom header
-var client = new HttpApiClient("https://api.example.com")
-    .SetApiKeyAuthentication("my-api-key", "X-API-Key");
-
-// Custom scheme
-var client = new HttpApiClient("https://api.example.com")
-    .SetAuthentication("Digest", "realm-value");
-
-// Remove authentication
-client.ClearAuthentication();
-```
-
----
-
-## Request Methods
-
-### GET (without body)
-
-For simple GETs that don't need a request body:
-
-```csharp
-// By URL string
-var response = await client.GetAsync<UserResponse>("/users/42");
-
-// By HttpRequestInfo (for extra headers, query params, etc.)
-var info = new HttpRequestInfo
-{
-    Path = "/users/42",
-    Query = new UrlQueryBuilder().Set("include", "profile")
-};
-var response = await client.GetAsync<UserResponse>(info);
-```
-
-The `GetAsync<TResponse>(HttpRequestInfo)` overload always forces the method to GET, regardless of what `Method` is set on the info object.
-
-### GET, POST, PUT, DELETE, PATCH (with body)
-
-All verbs accept a typed request body implementing `IRequestResponse<TResponse>`:
-
-```csharp
-[Request("/api/users", Method = "POST")]
-[ContentType(HttpContentType.Json)]
-public class CreateUserRequest : IRequestResponse<UserResponse>
-{
-    public string Name { get; set; }
-    public string Email { get; set; }
-}
-
-// With default path from [Request] attribute
-var response = await client.PostAsync(new CreateUserRequest
-{
-    Name = "John",
-    Email = "john@example.com"
-});
-
-// With URL override
-var response = await client.PostAsync(request, "/api/v2/users");
-
-// With HttpRequestInfo override
-var info = new HttpRequestInfo
-{
-    Headers = new NameValueCollection { ["X-Custom"] = "value" }
-};
-var response = await client.PostAsync(request, info);
-```
-
-Available overloads for each verb:
-
-```csharp
-// With request body + optional HttpRequestInfo
-await client.GetAsync(body, info);
-await client.PostAsync(body, info);
-await client.PutAsync(body, info);
-await client.DeleteAsync(body, info);
-await client.PatchAsync(body, info);
-
-// With request body + string URL override
-await client.GetAsync(body, "/custom/path");
-await client.PostAsync(body, "/custom/path");
-await client.PutAsync(body, "/custom/path");
-await client.DeleteAsync(body, "/custom/path");
-await client.PatchAsync(body, "/custom/path");
-```
-
-### SendAsync (custom method)
-
-For non-standard HTTP methods or when you need full control:
-
-```csharp
-// With explicit HTTP method
-var response = await client.SendAsync("OPTIONS", body, info);
-var response = await client.SendAsync("OPTIONS", body, "/custom/path");
-
-// With body, path, and method
-var response = await client.SendAsync(body, "/api/items", "PUT");
-
-// With body and HttpRequestInfo (uses method from info or [Request] attribute)
-var response = await client.SendAsync(body, info);
-
-// Without body (info-only)
-var response = await client.SendAsync<UserResponse>(info);
-```
-
-### Raw HTTP Access
-
-For cases where you need the raw `HttpResponseMessage` or an untyped response:
-
-```csharp
-// Returns HttpResponseMessage directly
-var httpResponse = await client.SendHttpRequestAsync(requestBody, info);
-var content = await httpResponse.Content.ReadAsStringAsync();
-var headers = httpResponse.Headers;
-
-// Returns RestApiResponse (without typed Data)
-var response = await client.SendRequestAsync(requestBody, info);
-Console.WriteLine(response.Status);
-```
-
-### Synchronous equivalents
-
-All async methods have synchronous counterparts via `HttpClientExtension`:
-
-```csharp
-var response = client.Get<UserResponse>("/users/42");
-var response = client.Post(request);
-var response = client.Put(request, "/custom/path");
-var response = client.Delete(request);
-var response = client.Patch(request);
-var response = client.Send(request);
-var response = client.Send("PUT", request, "/custom/path");
-var response = client.SendRequest(requestBody);
-var response = client.SendWebRequest(requestBody);
-```
-
----
-
-## Lifecycle and Disposal
-
-`HttpApiClient` implements `IDisposable`. The disposal behavior depends on how it was created:
-
-```csharp
-// Option 1: Client creates and owns its HttpClient
-using var client = new HttpApiClient("https://api.example.com");
-// HttpClient is disposed when client is disposed
-
-// Option 2: Shared HttpClient (not disposed by client)
-var httpClient = new HttpClient { BaseAddress = new Uri("https://api.example.com") };
-var client1 = new HttpApiClient(httpClient, disposeHttpClient: false);
-var client2 = new HttpApiClient(httpClient, disposeHttpClient: false);
-// httpClient must be disposed separately
-
-// Option 3: Client owns a provided HttpClient
-var client = new HttpApiClient(new HttpClient(), disposeHttpClient: true);
-// HttpClient is disposed when client is disposed
-```
-
-After disposal, any attempt to send requests throws `ObjectDisposedException`.
-
----
-
-## Using IHttpApiClient for Testing
-
-Since `HttpApiClient` implements `IHttpApiClient` and all request methods are `virtual`, you have two options for testing:
-
-### Option 1: Mock the interface
-
-```csharp
-using NSubstitute;
-
-var mockClient = Substitute.For<IHttpApiClient>();
-mockClient.GetAsync<UserResponse>("/users/42")
-    .Returns(new RestApiResponse<UserResponse>(
-        new HttpResponseMessage(HttpStatusCode.OK),
-        new UserResponse { Id = 42, Name = "Test" }));
-
-var service = new UserService(mockClient);
-var user = await service.GetUserAsync(42);
-
-Assert.Equal("Test", user.Name);
-```
-
-### Option 2: Subclass and override
-
-Since all request methods are `virtual`, you can create a test subclass:
-
-```csharp
-public class TestableHttpApiClient : HttpApiClient
-{
-    public TestableHttpApiClient() : base("https://test.example.com") { }
-
-    public override async Task<RestApiResponse<TResponse>> GetAsync<TResponse>(
-        string url, CancellationToken cancellationToken = default)
+services
+    .AddJanusRequestClient(settings =>
     {
-        // Return test data
-        return new RestApiResponse<TResponse>(
-            new HttpResponseMessage(HttpStatusCode.OK),
-            default);
+        settings.SetHandlers(new ThrottleRetryHandler(), new HttpErrorHandler());
+    })
+    .ConfigureHttpClient(http =>
+    {
+        http.BaseAddress = new Uri("https://api.example.com");
+        http.Timeout = TimeSpan.FromSeconds(30);
+    });
+```
+
+Registered services:
+
+| Service Type | Lifetime | Resolved As |
+|---|---|---|
+| `HttpApiClient` | Transient | Typed client from `IHttpClientFactory` |
+| `IHttpApiClient` | Transient | Resolves to `HttpApiClient` |
+| `IHttpApiDataClient` | Transient | Resolves to `HttpApiClient` |
+| `HttpApiClientSettings` | Singleton | Configured via `configureSettings` callback |
+| `IHttpApiClientLogger` | Singleton | `LoggingHttpApiClientLogger` (bridges to `ILogger<HttpApiClient>`) |
+| `IHttpApiClientFactory` | Singleton | For creating named clients |
+
+Inject whichever interface matches your error-handling preference:
+
+```csharp
+public class OrderService
+{
+    private readonly IHttpApiDataClient _client;
+
+    public OrderService(IHttpApiDataClient client)
+    {
+        _client = client;
+    }
+
+    public async Task<Order> GetOrderAsync(int id)
+    {
+        // Throws RequestException on non-2xx; returns null on 204
+        return await _client.GetDataAsync<Order>($"/api/orders/{id}");
     }
 }
 ```
 
-### Option 3: Inject via DI
+## Testing
 
-When using `JanusRequest.Extensions.DependencyInjection`:
+Both interfaces can be mocked. Because `HttpApiClient` methods are `virtual`, you can also create test doubles by subclassing.
 
 ```csharp
-public class UserService
-{
-    private readonly HttpApiClient _client;
+// Mocking IHttpApiDataClient with Moq
+var mock = new Mock<IHttpApiDataClient>();
+mock.Setup(c => c.GetDataAsync<Order>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+    .ReturnsAsync(new Order { Id = 1, Total = 99.99m });
 
-    public UserService(IHttpApiClientFactory factory)
-        => _client = factory.CreateClient();
+var service = new OrderService(mock.Object);
+var order = await service.GetOrderAsync(1);
+Assert.Equal(1, order.Id);
+```
 
-    public async Task<UserResponse> GetUserAsync(int id)
+```csharp
+// Mocking IHttpApiClient with Moq
+var mock = new Mock<IHttpApiClient>();
+mock.Setup(c => c.GetAsync<Order>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+    .ReturnsAsync(new RestApiResponse<Order>
     {
-        var response = await _client.GetAsync<UserResponse>($"/users/{id}");
-        return response.Data;
-    }
-}
+        Status = HttpStatusCode.OK,
+        Data = new Order { Id = 1 }
+    });
 ```
