@@ -1,52 +1,123 @@
-Configuration class that controls content serialization, value formatting, request validation, and custom deserializers.
+## Table of Contents
+
+- [Overview](#overview)
+- [Properties](#properties)
+- [Default Instance](#default-instance)
+- [Authenticator](#authenticator)
+- [Content Translators](#content-translators)
+  - [Built-in Translators](#built-in-translators)
+  - [Registering Custom Translators](#registering-custom-translators)
+  - [Global Content Translator Overrides](#global-content-translator-overrides)
+- [Response Handlers](#response-handlers)
+- [Logging](#logging)
+- [Custom Deserializers](#custom-deserializers)
+- [Value Formatting](#value-formatting)
+- [Request Validation](#request-validation)
+- [Fluent API](#fluent-api)
+- [References](#references)
+
+## Overview
+
+`HttpApiClientSettings` controls content serialization, deserialization, format providers, logging, authentication, and HTTP response handling for `HttpApiClient`. Every client instance has a `Settings` property. When not explicitly set, the static `HttpApiClientSettings.Default` is used.
 
 ## Properties
 
 | Property | Type | Default | Description |
-|----------|------|---------|-------------|
-| `DefaultMediaType` | `string` | `HttpContentType.Json` | Default media type used when no `[ContentType]` attribute is specified on the request. |
-| `ValidateRequest` | `bool` | `true` | Validates request models using `DataAnnotations` before sending. |
-| `LogResponseHeadersOnError` | `bool` | `false` | Includes response headers in error logs. Disabled by default to avoid noisy logs and sensitive data exposure. |
-| `DateTimeFormat` | `string` | `"yyyy-MM-dd HH:mm:ss"` | Format string for `DateTime` serialization. |
-| `TimeFormat` | `string` | `"HH:mm:ss"` | Format string for `TimeSpan` serialization. |
-| `FormatProvider` | `IFormatProvider` | `CultureInfo.InvariantCulture` | Format provider used for converting values to strings. Cannot be null. |
-
-> `DefaultContentType` is obsolete — use `DefaultMediaType` instead.
+|---|---|---|---|
+| `DateTimeFormat` | `string` | `"yyyy-MM-dd HH:mm:ss"` | Format string for `DateTime` serialization |
+| `TimeFormat` | `string` | `"HH:mm:ss"` | Format string for `TimeSpan` serialization |
+| `FormatProvider` | `IFormatProvider` | `CultureInfo.InvariantCulture` | Format provider for value-to-string conversions. Throws `ArgumentNullException` if set to null |
+| `DefaultMediaType` | `string` | `"application/json"` | Default media type for request content when none is specified. Throws `InvalidOperationException` if set to null or empty |
+| `ValidateRequest` | `bool` | `true` | Whether to validate request models using DataAnnotations before sending |
+| `Authenticator` | `IHttpAuthenticator` | `null` | Global authenticator applied to every request. Can be overridden per-request via `HttpRequestInfo.Authenticator`. See [Authentication](./Authentication.md) |
+| `LogResponseHeadersOnError` | `bool` | `false` | Whether to include response headers in error logs |
 
 ## Default Instance
 
-`HttpApiClientSettings.Default` is a static instance used by `HttpApiClient` when no specific settings are provided. You can replace it globally:
+`HttpApiClientSettings.Default` is a static property shared across all `HttpApiClient` instances that do not have explicit settings. You can replace it globally:
 
 ```csharp
+using JanusRequest;
+
 HttpApiClientSettings.Default = new HttpApiClientSettings
 {
-    DefaultMediaType = HttpContentType.Xml,
+    DateTimeFormat = "yyyy-MM-ddTHH:mm:ssZ",
     ValidateRequest = false
 };
 ```
 
+Or assign settings per client:
+
+```csharp
+using JanusRequest;
+
+using var client = new HttpApiClient("https://api.example.com");
+client.Settings = new HttpApiClientSettings
+{
+    DateTimeFormat = "yyyy-MM-ddTHH:mm:ssZ"
+};
+```
+
+> **Warning:** Modifying `HttpApiClientSettings.Default` affects all clients that rely on the default. Prefer per-client settings when possible.
+
+## Authenticator
+
+The `Authenticator` property accepts any `IHttpAuthenticator` implementation. When set, the authenticator is called before each request and can handle 401/403 responses with automatic retry.
+
+```csharp
+using JanusRequest;
+
+using var client = new HttpApiClient("https://api.example.com");
+client.Settings = new HttpApiClientSettings
+{
+    Authenticator = new HttpAuthenticator("Bearer", "my-token")
+};
+```
+
+For advanced scenarios like JWT refresh, implement `IHttpAuthenticator` directly. See [Authentication](./Authentication.md#ihttpauthenticator-interface) for full details.
+
 ## Content Translators
 
-By default, four content translators are registered: JSON, XML, FormData, and FormUrlEncoded. See [Content Types](content-types.md) for details.
+Content translators handle serialization (request body to `HttpContent`) and deserialization (response body to object).
 
-### Override a translator
+### Built-in Translators
+
+| Translator | Content Type |
+|---|---|
+| `JsonContentTranslator` | `application/json` |
+| `XmlContentTranslator` | `application/xml` |
+| `FormDataContentTranslator` | `multipart/form-data` |
+| `FormUrlEncodedContentTranslator` | `application/x-www-form-urlencoded` |
+
+All four are registered by default in the constructor.
+
+### Registering Custom Translators
+
+Use `SetContentBuilder` to add or replace content translators:
 
 ```csharp
+using JanusRequest;
+using JanusRequest.ContentTranslator;
+
 var settings = new HttpApiClientSettings();
-settings.SetContentBuilder(new MyCustomJsonTranslator());
+settings.SetContentBuilder(new MyCustomTranslator());
 ```
 
-### Register globally
+`SetContentBuilder` accepts `params ContentTypeTranslator[]`, so multiple translators can be registered in a single call.
 
-Affects all future `HttpApiClientSettings` instances:
+### Global Content Translator Overrides
+
+Use `RegisterGlobalContentTranslator` to override a translator for all future `HttpApiClientSettings` instances:
 
 ```csharp
+using JanusRequest;
+
 HttpApiClientSettings.RegisterGlobalContentTranslator(
     "application/json",
-    () => new NewtonsoftJsonContentTranslator());
+    () => new MyCustomJsonTranslator());
 ```
 
-Pass `null` as the factory to remove a global override:
+Pass `null` as the factory to remove the override:
 
 ```csharp
 HttpApiClientSettings.RegisterGlobalContentTranslator("application/json", null);
@@ -54,113 +125,128 @@ HttpApiClientSettings.RegisterGlobalContentTranslator("application/json", null);
 
 ## Response Handlers
 
-Handlers process HTTP responses for error mapping and recovery. See [Response Handlers](handlers.md) for full details.
+Response handlers process HTTP responses and handle error recovery. Register them with `SetHandlers`:
 
 ```csharp
+using JanusRequest;
+using JanusRequest.HttpHandlers;
+
 var settings = new HttpApiClientSettings();
-settings.SetHandlers(new HttpErrorHandler(), new ThrottleRecoveryHandler());
+settings.SetHandlers(
+    new HttpErrorHandler(),
+    new MyCustomHandler()
+);
 ```
+
+Handlers are evaluated in order. Each handler implements `IHttpHandlerBase` and uses `CanHandle(HttpResponseMessage)` to determine if it applies to a given response.
+
+## Logging
+
+Use `AddLogger` to register one or more `IHttpApiClientLogger` implementations. Multiple loggers can be registered and all will be invoked for each request/response/error cycle.
+
+```csharp
+using JanusRequest;
+
+var settings = new HttpApiClientSettings();
+settings.AddLogger(new ConsoleLogger());
+settings.AddLogger(new FileLogger("/var/log/api.log"));
+```
+
+`AddLogger` returns the settings instance for method chaining:
+
+```csharp
+using JanusRequest;
+
+var settings = new HttpApiClientSettings()
+    .AddLogger(new ConsoleLogger())
+    .AddLogger(new MetricsLogger());
+```
+
+Each logger receives:
+
+| Method | When called | Parameters |
+|---|---|---|
+| `LogRequest` | Before sending | `HttpRequestMessage request` |
+| `LogResponse` | After receiving | `HttpRequestMessage request`, `HttpResponseMessage response`, `TimeSpan elapsed` |
+| `LogError` | On exception | `Exception exception`, `HttpRequestMessage request`, `HttpResponseMessage response` |
+
+> **Tip:** `LogResponse` includes the elapsed time from sending the request to receiving the response, useful for performance monitoring.
+
+See [Logging](./Logging.md) for implementation examples and DI integration.
 
 ## Custom Deserializers
 
-Override how a response type is deserialized from the HTTP response.
-
-### Via attribute (recommended)
+Register a custom deserializer for specific response types:
 
 ```csharp
-[ResponseDeserializer(typeof(CsvDeserializer))]
-public class CsvResponse
-{
-    public List<string[]> Rows { get; set; }
-}
+using JanusRequest;
 
-public class CsvDeserializer : IResponseDeserializer<CsvResponse>
-{
-    public async Task<CsvResponse> DeserializeAsync(
-        HttpResponseMessage response, HttpApiClientSettings settings)
-    {
-        var content = await response.Content.ReadAsStringAsync();
-        // parse CSV...
-        return new CsvResponse { Rows = rows };
-    }
-}
+var settings = new HttpApiClientSettings();
+settings.AddDeserializer<MyResponse, MyResponseDeserializer>();
 ```
 
-### Via settings
+Or using the non-generic overload:
 
 ```csharp
-settings.AddDeserializer<CsvResponse, CsvDeserializer>();
+settings.AddDeserializer(typeof(MyResponse), typeof(MyResponseDeserializer));
 ```
 
-### Resolution priority
+The deserializer resolution order is:
 
-1. `[ResponseDeserializer]` attribute on the response type
-2. `IRequestResponse<TResponse, TDeserializer>` interface *(obsolete)*
-3. Manual registration via `AddDeserializer`
+1. Deserializer registered via `AddDeserializer` (runtime)
+2. `[ResponseDeserializer]` attribute on the response class
+3. `IRequestResponse<TResponse, TDeserializer>` interface on the request class
 
-Use `ClearDeserializerTypeCache()` after modifying deserializer registrations at runtime.
+Use `ClearDeserializerTypeCache()` to reset the cache (useful in testing):
+
+```csharp
+settings.ClearDeserializerTypeCache();
+```
 
 ## Value Formatting
 
-`ContentToString` is the central method for converting property values to strings. It is used consistently across all non-body contexts:
+`ContentToString` converts values to strings using the configured formats:
 
-- **URL path placeholders** — `{id}` in `/api/users/{id}`
-- **Query string parameters** — `[QueryArg]` properties
-- **HTTP headers** — `[Header]` property values
-- **HTTP cookies** — `[Cookie]` property values
-
-This means `DateTimeFormat`, `TimeFormat`, and `FormatProvider` apply uniformly to query parameters, headers, and cookies.
-
-### Conversion rules
-
-| Type | Behavior |
-|------|----------|
-| `DateTime` | Formatted with `DateTimeFormat` |
-| `DateTimeOffset` | Formatted with `FormatProvider` |
-| `TimeSpan` | Formatted with `TimeFormat` |
-| `IConvertible` | Formatted with `FormatProvider` |
-| Others | `.ToString()` |
+| Type | Format used |
+|---|---|
+| `DateTime` | `DateTimeFormat` property (default: `"yyyy-MM-dd HH:mm:ss"`) |
+| `DateTimeOffset` | `FormatProvider` (default: `CultureInfo.InvariantCulture`) |
+| `TimeSpan` | `TimeFormat` property (default: `"HH:mm:ss"`) |
+| `IConvertible` | `FormatProvider` |
+| Other | `ToString()` |
 | `null` | Returns `null` |
 
-### Example
+## Request Validation
+
+When `ValidateRequest` is `true` (default), request models are validated using `System.ComponentModel.DataAnnotations` before sending. Set to `false` to skip validation:
 
 ```csharp
 var settings = new HttpApiClientSettings
 {
-    DateTimeFormat = "yyyy-MM-dd",
-    TimeFormat = "HH:mm",
-    FormatProvider = CultureInfo.InvariantCulture
+    ValidateRequest = false
 };
-
-settings.ContentToString(DateTime.Now);           // "2024-01-15"
-settings.ContentToString(TimeSpan.FromHours(2));  // "02:00"
-```
-
-```csharp
-// DateTime formatting applies to headers and cookies too
-[Request("/api/data", Method = "GET")]
-public class MyRequest : IRequestResponse<MyResponse>
-{
-    [Header("X-Request-Date")]
-    public DateTime RequestDate { get; set; }
-
-    [Cookie("last-visit")]
-    public DateTime LastVisit { get; set; }
-
-    [QueryArg("since")]
-    public DateTime Since { get; set; }
-}
-
-// With DateTimeFormat = "yyyy-MM-dd", all three produce: "2024-01-15"
 ```
 
 ## Fluent API
 
-All configuration methods return `this` for chaining:
+Most configuration methods return the `HttpApiClientSettings` instance for chaining:
 
 ```csharp
-var settings = new HttpApiClientSettings()
-    .SetHandlers(new HttpErrorHandler(), new ThrottleRecoveryHandler())
-    .SetContentBuilder(new MyJsonTranslator())
-    .ClearDeserializerTypeCache();
+using JanusRequest;
+using JanusRequest.HttpHandlers;
+
+using var client = new HttpApiClient("https://api.example.com");
+client.Settings = new HttpApiClientSettings()
+    .SetContentBuilder(new JsonContentTranslator())
+    .SetHandlers(new HttpErrorHandler())
+    .AddLogger(new ConsoleLogger());
+
+client.Settings.Authenticator = new HttpAuthenticator("Bearer", "token");
 ```
+
+## References
+
+- [Authentication](./Authentication.md)
+- [Logging](./Logging.md)
+- [Attributes](./Attributes.md)
+- [Custom Deserializers](./Custom-Deserializers.md)
