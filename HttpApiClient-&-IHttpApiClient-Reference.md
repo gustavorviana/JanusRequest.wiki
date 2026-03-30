@@ -1,11 +1,10 @@
 ## Table of Contents
 
 - [Interface Hierarchy](#interface-hierarchy)
-- [IHttpApiClientBase](#ihttpapiclientbase)
-  - [Properties](#ihttpapiclientbase-properties)
-  - [Authentication Methods](#ihttpapiclientbase-authentication-methods)
 - [IHttpApiClient](#ihttpapiclient)
-  - [Authentication Chaining](#ihttpapiclient-authentication-chaining)
+  - [Properties](#ihttpapiclient-properties)
+  - [Authentication Methods](#ihttpapiclient-authentication-methods)
+- [IHttpApiOperations](#ihttpapioperations)
   - [GET Methods](#get-methods)
   - [POST Methods](#post-methods)
   - [PUT Methods](#put-methods)
@@ -14,7 +13,6 @@
   - [Send Methods](#send-methods)
   - [Raw / Untyped Methods](#raw--untyped-methods)
 - [IHttpApiDataClient](#ihttpapidataclient)
-  - [Authentication Chaining](#ihttpapidataclient-authentication-chaining)
   - [GetDataAsync](#getdataasync)
   - [PostDataAsync](#postdataasync)
   - [PutDataAsync](#putdataasync)
@@ -35,28 +33,31 @@
 
 ## Interface Hierarchy
 
-`HttpApiClient` implements two interfaces that share a common base:
+`HttpApiClient` implements `IHttpApiClient`, which combines all capabilities:
 
 ```
-IHttpApiClientBase (common properties + auth)
-    |
-    +-- IHttpApiClient       (returns RestApiResponse<T>)
-    |
-    +-- IHttpApiDataClient   (returns Task<T> directly, throws on error)
+IHttpApiOperations (IDisposable)       IHttpApiDataClient (IDisposable)
+  |  RestApiResponse<T> methods           |  Task<T> methods (throws on error)
+  |                                       |
+  +------- IHttpApiClient ---------------+
+              |  Properties, Authentication
+              |
+         HttpApiClient (concrete)
 ```
 
-Both interfaces are implemented by the single `HttpApiClient` class. Choose the interface based on how you want to handle errors:
+`IHttpApiClient` inherits from both `IHttpApiOperations` and `IHttpApiDataClient`, adding properties and authentication methods. Choose the interface based on how you want to handle errors:
 
 | Interface | Return Type | Error Handling |
 |---|---|---|
-| `IHttpApiClient` | `RestApiResponse<TResponse>` | Caller inspects `Status` property |
+| `IHttpApiClient` | All capabilities | Properties + auth + both method styles |
+| `IHttpApiOperations` | `RestApiResponse<TResponse>` | Caller inspects `Status` property |
 | `IHttpApiDataClient` | `TResponse` | Throws `RequestException` on non-2xx |
 
-## IHttpApiClientBase
+## IHttpApiClient
 
-Base interface shared by both `IHttpApiClient` and `IHttpApiDataClient`. Extends `IDisposable`.
+The primary interface combining configuration, authentication, HTTP operations (`IHttpApiOperations`), and data methods (`IHttpApiDataClient`).
 
-### IHttpApiClientBase Properties
+### IHttpApiClient Properties
 
 | Property | Type | Description |
 |---|---|---|
@@ -66,25 +67,17 @@ Base interface shared by both `IHttpApiClient` and `IHttpApiDataClient`. Extends
 | `DefaultArgs` | `UrlQueryBuilder` | Default query parameters added to all requests. |
 | `DefaultHeaders` | `HttpRequestHeaders` | Default headers sent with all requests. |
 
-### IHttpApiClientBase Authentication Methods
+### IHttpApiClient Authentication Methods
 
-All authentication methods return `IHttpApiClientBase` and support fluent chaining:
+All authentication methods return `IHttpApiClient` and support fluent chaining:
 
 ```csharp
-IHttpApiClientBase SetBasicAuthentication(string username, string password);
-IHttpApiClientBase SetBearerAuthentication(string token);
-IHttpApiClientBase SetApiKeyAuthentication(string apiKey, string headerName = "X-API-Key");
-IHttpApiClientBase SetAuthentication(string scheme, string value);
-IHttpApiClientBase ClearAuthentication();
+IHttpApiClient SetBasicAuthentication(string username, string password);
+IHttpApiClient SetBearerAuthentication(string token);
+IHttpApiClient SetApiKeyAuthentication(string apiKey, string headerName = "X-API-Key");
+IHttpApiClient SetAuthentication(string scheme, string value);
+IHttpApiClient ClearAuthentication();
 ```
-
-## IHttpApiClient
-
-Extends `IHttpApiClientBase`. All request methods return `Task<RestApiResponse<TResponse>>` -- the caller is responsible for checking the response status.
-
-### IHttpApiClient Authentication Chaining
-
-Authentication methods on `IHttpApiClient` return `IHttpApiClient` (not `IHttpApiClientBase`), enabling fluent chaining without casting:
 
 ```csharp
 IHttpApiClient client = new HttpApiClient("https://api.example.com");
@@ -92,6 +85,12 @@ client
     .SetBearerAuthentication("my-token")
     .SetApiKeyAuthentication("key-123");
 ```
+
+> **Note:** Properties and authentication methods are only available on `IHttpApiClient`. If you inject `IHttpApiDataClient` directly, you won't have access to these -- use `IHttpApiClient` instead and call both `*Async` and `*DataAsync` methods through it.
+
+## IHttpApiOperations
+
+Extends `IDisposable`. All request methods return `Task<RestApiResponse<TResponse>>` -- the caller is responsible for checking the response status.
 
 ### GET Methods
 
@@ -187,21 +186,11 @@ Task<HttpResponseMessage> SendHttpRequestAsync(object body, HttpRequestInfo info
 
 ## IHttpApiDataClient
 
-Extends `IHttpApiClientBase`. All request methods return `Task<TResponse>` directly -- the deserialized response object. On non-2xx status codes, a `RequestException` is thrown automatically. On `204 No Content`, methods return `null`.
+Extends `IDisposable`. All request methods return `Task<TResponse>` directly -- the deserialized response object. On non-2xx status codes, a `RequestException` is thrown automatically. On `204 No Content`, methods return `null`.
+
+This interface contains **only** the `*DataAsync` methods -- no properties or authentication. To configure the client, use `IHttpApiClient` (which inherits `IHttpApiDataClient`).
 
 For a dedicated reference page with examples, see [IHttpApiDataClient Reference](./IHttpApiDataClient-Reference.md).
-
-### IHttpApiDataClient Authentication Chaining
-
-Authentication methods return `IHttpApiDataClient`, preserving the interface type through fluent chains:
-
-```csharp
-IHttpApiDataClient client = new HttpApiClient("https://api.example.com");
-client
-    .SetBearerAuthentication("my-token")
-    .SetApiKeyAuthentication("key-123");
-// result is still IHttpApiDataClient
-```
 
 ### GetDataAsync
 
@@ -306,7 +295,7 @@ Extension methods on `IHttpApiDataClient` (defined in `HttpClientDataExtension`)
 
 ## HttpApiClient (Concrete Class)
 
-`HttpApiClient` implements both `IHttpApiClient` and `IHttpApiDataClient`. It is the single concrete class for all HTTP operations.
+`HttpApiClient` implements `IHttpApiClient` (which inherits both `IHttpApiOperations` and `IHttpApiDataClient`). It is the single concrete class for all HTTP operations.
 
 ### Constructors
 
@@ -393,28 +382,25 @@ The flow is:
 
 Resolution order: `HttpRequestInfo.Authenticator` > `HttpApiClientSettings.Authenticator` > no authenticator.
 
+Built-in authenticator implementations:
+
+- `AuthorizationHeaderAuthenticator` -- sets the `Authorization` header with a given scheme and value. Has a static `Basic(username, password)` factory method.
+- `ApiKeyAuthenticator` -- sets a custom header (default `X-API-Key`) with the API key value.
+
 ```csharp
 using JanusRequest;
 
 var client = new HttpApiClient("https://api.example.com");
 
 // Global authenticator via settings
-client.Settings.Authenticator = new BearerTokenAuthenticator("global-token", async (req, res, http) =>
-{
-    // refresh logic
-    return true;
-});
+client.Settings.Authenticator = new AuthorizationHeaderAuthenticator("Bearer", "global-token");
 
 // Per-request override
 var info = new HttpRequestInfo
 {
     Path = "/api/admin/resource",
     Method = "GET",
-    Authenticator = new BearerTokenAuthenticator("admin-token", async (req, res, http) =>
-    {
-        // admin-specific refresh logic
-        return true;
-    })
+    Authenticator = new AuthorizationHeaderAuthenticator("Bearer", "admin-token")
 };
 
 var response = await client.GetAsync<AdminResponse>(info);
@@ -433,7 +419,7 @@ var response = await client.GetAsync<AdminResponse>(info);
 | `SetAuthentication(scheme, value)` | `Authorization: {scheme} {value}` |
 | `ClearAuthentication()` | Removes `Authorization` header |
 
-All methods return the same client instance for fluent chaining. The return type matches the interface through which the method was called (`IHttpApiClient`, `IHttpApiDataClient`, or `IHttpApiClientBase`).
+All methods return `IHttpApiClient` for fluent chaining. These methods are only available via `IHttpApiClient`, not `IHttpApiDataClient`.
 
 For dynamic authentication (token refresh, OAuth flows), use `IHttpAuthenticator` via `HttpApiClientSettings.Authenticator` or `HttpRequestInfo.Authenticator`.
 
@@ -482,25 +468,33 @@ Registered services:
 | `IHttpApiClientLogger` | Singleton | `LoggingHttpApiClientLogger` (bridges to `ILogger<HttpApiClient>`) |
 | `IHttpApiClientFactory` | Singleton | For creating named clients |
 
-Inject whichever interface matches your error-handling preference:
+Inject whichever interface matches your needs:
 
 ```csharp
 public class OrderService
 {
-    private readonly IHttpApiDataClient _client;
+    private readonly IHttpApiClient _client;
 
-    public OrderService(IHttpApiDataClient client)
+    public OrderService(IHttpApiClient client)
     {
         _client = client;
     }
 
     public async Task<Order> GetOrderAsync(int id)
     {
-        // Throws RequestException on non-2xx; returns null on 204
+        // Using DataAsync: throws RequestException on non-2xx; returns null on 204
         return await _client.GetDataAsync<Order>($"/api/orders/{id}");
+    }
+
+    public async Task<RestApiResponse<Order>> GetOrderWithStatusAsync(int id)
+    {
+        // Using Async: returns RestApiResponse for manual status inspection
+        return await _client.GetAsync<Order>($"/api/orders/{id}");
     }
 }
 ```
+
+> **Tip:** Prefer injecting `IHttpApiClient` over `IHttpApiDataClient` -- it gives access to properties, authentication, and both method styles (`*Async` and `*DataAsync`).
 
 ## Testing
 
