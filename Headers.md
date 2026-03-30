@@ -1,3 +1,15 @@
+## Table of Contents
+
+- [Default Headers](#default-headers)
+- [Per-Request Headers via HttpRequestInfo](#per-request-headers-via-httprequestinfo)
+- [Header Attribute](#header-attribute)
+- [HeaderCollection Attribute](#headercollection-attribute)
+  - [Supported Types](#supported-types)
+  - [Null Handling](#null-handling)
+- [Conflict Validation](#conflict-validation)
+- [Combining Header Methods](#combining-header-methods)
+- [References](#references)
+
 JanusRequest provides multiple ways to set HTTP headers on requests.
 
 ## Default Headers
@@ -27,7 +39,7 @@ var info = new HttpRequestInfo
 var response = await client.GetAsync(request, info);
 ```
 
-## \[Header\] Attribute
+## [Header] Attribute
 
 Declare headers directly on request model properties:
 
@@ -63,11 +75,12 @@ var request = new MyRequest
 ```
 
 **Rules:**
+
 - The `name` parameter is the HTTP header name
 - The property value is converted to string via `.ToString()`
 - If the property value is `null`, the header is **not sent**
 - Properties with `[Header]` are **excluded from the JSON body**
-- Supports `AllowMultiple` — multiple `[Header]` attributes on the same property each produce a separate header:
+- Supports `AllowMultiple` -- multiple `[Header]` attributes on the same property each produce a separate header:
 
 ```csharp
 [Header("X-First")]
@@ -75,7 +88,7 @@ var request = new MyRequest
 public string Value { get; set; }  // Sends both X-First and X-Second with the same value
 ```
 
-## \[HeaderCollection\] Attribute
+## [HeaderCollection] Attribute
 
 For sending multiple dynamic headers from a single property:
 
@@ -105,9 +118,7 @@ var request = new ProxyRequest
 
 `[HeaderCollection]` supports multiple property types, resolved in this order:
 
-#### 1. IHeaderCollectionConvertible
-
-Custom conversion interface for full control:
+1. **`IHeaderCollectionConvertible`** -- uses `ToHeaderCollection()` for full control
 
 ```csharp
 public class AuthHeaders : IHeaderCollectionConvertible
@@ -135,35 +146,11 @@ public class MyRequest : IRequestResponse<MyResponse>
 }
 ```
 
-#### 2. IDictionary (non-generic)
+2. **`IDictionary`** -- covers `Dictionary<TKey, TValue>`, `SortedDictionary<TKey, TValue>`, `Hashtable`, etc. Keys and values are converted via `.ToString()`.
 
-Covers `Dictionary<TKey, TValue>`, `SortedDictionary<TKey, TValue>`, `Hashtable`, etc. Keys and values are converted via `.ToString()`.
+3. **`IEnumerable<KeyValuePair<string, string>>`** -- covers `IReadOnlyDictionary<string, string>` and other read-only dictionary types.
 
-```csharp
-[HeaderCollection]
-public Dictionary<string, string> Headers { get; set; }
-
-[HeaderCollection]
-public Dictionary<string, object> Headers { get; set; }
-```
-
-#### 3. IEnumerable\<KeyValuePair\<string, string\>\>
-
-Covers `IReadOnlyDictionary<string, string>` and other read-only dictionary types.
-
-```csharp
-[HeaderCollection]
-public IReadOnlyDictionary<string, string> Headers { get; set; }
-```
-
-#### 4. IEnumerable\<KeyValuePair\<string, object\>\>
-
-Values converted via `.ToString()`.
-
-```csharp
-[HeaderCollection]
-public IReadOnlyDictionary<string, object> Headers { get; set; }
-```
+4. **`IEnumerable<KeyValuePair<string, object>>`** -- values converted via `.ToString()`.
 
 ### Null Handling
 
@@ -180,6 +167,12 @@ A property **cannot** have both `[Header]` and `[HeaderCollection]` attributes. 
 All header sources are merged. If the same header name appears in multiple sources, later sources overwrite earlier ones.
 
 Priority (last wins):
+
 1. `DefaultHeaders` on the client
 2. `HttpRequestInfo.Headers`
 3. `[Header]` / `[HeaderCollection]` attributes on the request object
+
+## References
+
+- [Attributes](./Attributes.md)
+- [HttpRequestInfoBuilder Reference](./HttpRequestInfoBuilder-Reference.md)
