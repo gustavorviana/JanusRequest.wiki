@@ -26,7 +26,7 @@
 
 `IHttpApiDataClient` is an interface for making HTTP requests that returns deserialized response data directly as `Task<TResponse>`. It removes the need to unwrap `RestApiResponse<T>` and manually check status codes -- non-2xx responses throw `RequestException` automatically.
 
-`IHttpApiDataClient` extends `IHttpApiClientBase` and is implemented by `HttpApiClient` (the same concrete class that implements `IHttpApiClient`).
+`IHttpApiDataClient` extends `IDisposable` and is implemented by `HttpApiClient` (the same concrete class that implements `IHttpApiClient`).
 
 ## When to Use IHttpApiDataClient vs IHttpApiClient
 
