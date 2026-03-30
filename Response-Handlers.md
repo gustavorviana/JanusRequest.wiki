@@ -116,13 +116,24 @@ var settings = new HttpApiClientSettings();
 settings.SetHandlers(new ThrottleRecoveryHandler());
 ```
 
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `MaxRetryAfterSeconds` | `int` | `300` | Maximum `Retry-After` value (in seconds) the handler will wait. If the server requests a longer delay, a `ThrottlingException` is thrown instead of waiting. |
+
+```csharp
+// Custom limit
+var handler = new ThrottleRecoveryHandler { MaxRetryAfterSeconds = 60 };
+settings.SetHandlers(handler);
+```
+
 Behavior:
 
 1. Checks if the status code is `429`.
 2. Reads `Retry-After` header via `GetRetryAfter()` (parsed as integer seconds; returns `0` if absent).
-3. Disposes the original response.
-4. Waits for the indicated duration.
-5. Re-sends the request once via `context.ResendAsync()`.
+3. If `Retry-After` exceeds `MaxRetryAfterSeconds`, throws `ThrottlingException`.
+4. Disposes the original response.
+5. Waits for the indicated duration.
+6. Re-sends the request once via `context.ResendAsync()`.
 
 > **Warning:** Unlike `ThrottleRetryHandler`, this handler performs only one retry. If the retry also returns `429`, the response is returned to the caller without further attempts.
 

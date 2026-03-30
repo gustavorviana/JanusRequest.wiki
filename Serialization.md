@@ -344,6 +344,41 @@ var request = new RawDocumentRequest
 
 `[RawBytes]` can be applied to both `byte[]` and `Stream` properties. It is a property-level attribute (`[AttributeUsage(AttributeTargets.Property)]`).
 
+## XML Settings
+
+`XmlContentTranslator` accepts custom `XmlReaderSettings` and `XmlWriterSettings` via its constructor. By default, DTD processing is disabled to prevent XXE (XML External Entity) attacks.
+
+```csharp
+using JanusRequest;
+using JanusRequest.ContentTranslator;
+using System.Xml;
+
+// Default — secure (DtdProcessing.Prohibit, XmlResolver = null)
+var settings = new HttpApiClientSettings();
+
+// Custom reader settings
+var readerSettings = new XmlReaderSettings
+{
+    DtdProcessing = DtdProcessing.Ignore,
+    MaxCharactersInDocument = 1_000_000
+};
+settings.SetContentBuilder(new XmlContentTranslator(readerSettings));
+
+// Custom reader + writer settings
+var writerSettings = new XmlWriterSettings
+{
+    Indent = false,
+    OmitXmlDeclaration = true
+};
+settings.SetContentBuilder(new XmlContentTranslator(readerSettings, writerSettings));
+```
+
+`XmlContentTranslator` caches `XmlSerializer` instances per type to avoid memory leaks from repeated dynamic assembly generation. The cache can be cleared for hot-reload or test isolation:
+
+```csharp
+XmlContentTranslator.ClearSerializerCache();
+```
+
 ## Custom Translators
 
 ### Per-Instance with `SetContentBuilder`
