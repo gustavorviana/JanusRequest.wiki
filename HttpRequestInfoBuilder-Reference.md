@@ -1,6 +1,4 @@
-`HttpRequestInfoBuilder` provides a fluent interface for constructing `HttpRequestInfo` objects. It handles attribute extraction, path templates, query parameters, headers, and cookies — assembling all the pieces needed for an HTTP request.
-
----
+`HttpRequestInfoBuilder` provides a fluent interface for constructing `HttpRequestInfo` objects. It handles attribute extraction, path templates, query parameters, headers, and cookies -- assembling all the pieces needed for an HTTP request.
 
 ## Table of Contents
 
@@ -11,8 +9,7 @@
 - [StrictQueryArgs and Body Methods](#strictqueryargs-and-body-methods)
 - [Building the Result](#building-the-result)
 - [Full Example](#full-example)
-
----
+- [References](#references)
 
 ## Constructors
 
@@ -55,8 +52,6 @@ var builder = new HttpRequestInfoBuilder(info);
 ```csharp
 var builder = new HttpRequestInfoBuilder(info, settings);
 ```
-
----
 
 ## Fluent API
 
@@ -119,19 +114,17 @@ builder.AddCookie(new CookieCollection
 });
 ```
 
----
-
 ## Applying Request Objects
 
 ### `ApplyRequestObject(object request)`
 
 Extracts configuration from a request object by reading its attributes and properties:
 
-1. **`[Request]` attribute** — Sets the method and path (only if not already set)
-2. **`[Header]` attribute** — Adds property values as HTTP headers
-3. **`[HeaderCollection]` attribute** — Adds dictionary/convertible values as multiple headers
-4. **`[Cookie]` attribute** — Adds property values as cookies
-5. **`[CookieCollection]` attribute** — Adds dictionary/convertible values as multiple cookies
+1. **`[Request]` attribute** -- Sets the method and path (only if not already set)
+2. **`[Header]` attribute** -- Adds property values as HTTP headers
+3. **`[HeaderCollection]` attribute** -- Adds dictionary/convertible values as multiple headers
+4. **`[Cookie]` attribute** -- Adds property values as cookies
+5. **`[CookieCollection]` attribute** -- Adds dictionary/convertible values as multiple cookies
 
 ```csharp
 [Request("/api/users/{id}", Method = "PUT")]
@@ -164,11 +157,10 @@ var builder = new HttpRequestInfoBuilder()
 ```
 
 **Notes:**
+
 - Returns `this` immediately if the request is `null` or a native type (string, int, etc.)
 - `[Request]` values only apply if `Method`/`Path` are not already set on the builder
 - Properties marked with `[Header]`, `[HeaderCollection]`, `[Cookie]`, or `[CookieCollection]` are excluded from the request body
-
----
 
 ## Attribute Support
 
@@ -222,8 +214,6 @@ public MyCookieSource Cookies { get; set; }
 
 A property cannot have both `[Header]` and `[HeaderCollection]`, or both `[Cookie]` and `[CookieCollection]`. An `InvalidOperationException` is thrown if conflicts are detected.
 
----
-
 ## StrictQueryArgs and Body Methods
 
 The `StrictQueryArgs` property controls how object properties are mapped to the query string during `Build()`:
@@ -234,33 +224,32 @@ The `StrictQueryArgs` property controls how object properties are mapped to the 
 | `true` | Only `[QueryArg]` properties go to query string |
 
 When constructing from an `HttpRequestInfo`, `StrictQueryArgs` is automatically set based on `info.CanAddBody()`:
-- **POST, PUT, PATCH** → `CanAddBody()` returns `true` → `StrictQueryArgs = true`
-- **GET, DELETE** (default) → `CanAddBody()` returns `false` → `StrictQueryArgs = false`
-- **GET with `NonStandardBodyMethods.Get`** → `CanAddBody()` returns `true` → `StrictQueryArgs = true`
+
+- **POST, PUT, PATCH** -> `CanAddBody()` returns `true` -> `StrictQueryArgs = true`
+- **GET, DELETE** (default) -> `CanAddBody()` returns `false` -> `StrictQueryArgs = false`
+- **GET with `NonStandardBodyMethods.Get`** -> `CanAddBody()` returns `true` -> `StrictQueryArgs = true`
 
 This means:
+
 - For GET/DELETE without body: all properties become query parameters
 - For POST/PUT/PATCH or GET/DELETE with body: only `[QueryArg]` properties become query parameters, the rest go to the request body
-
----
 
 ## Building the Result
 
 ### `Build()`
 
 Returns a new `HttpRequestInfo` with:
-- `Method` — defaults to `"GET"` if not set
-- `Path` — resolved from the path template with `{placeholder}` substitutions
-- `Query` — merged from explicitly added queries and object properties (based on `StrictQueryArgs`)
-- `Headers` — all accumulated headers
-- `Cookies` — all accumulated cookies
+
+- `Method` -- defaults to `"GET"` if not set
+- `Path` -- resolved from the path template with `{placeholder}` substitutions
+- `Query` -- merged from explicitly added queries and object properties (based on `StrictQueryArgs`)
+- `Headers` -- all accumulated headers
+- `Cookies` -- all accumulated cookies
 
 ```csharp
 var info = builder.Build();
 // info.Method, info.Path, info.Query, info.Headers, info.Cookies
 ```
-
----
 
 ## Full Example
 
@@ -308,7 +297,7 @@ var info = new HttpRequestInfoBuilder()
 // info.Headers = { "X-Idempotency-Key": "key-123" }
 // info.Cookies = { "session": "sess-abc" }
 
-// Using with HttpApiClient (automatic — the client calls the builder internally)
+// Using with HttpApiClient (automatic -- the client calls the builder internally)
 var response = await client.PostAsync(new CreateOrderItemRequest
 {
     OrderId = 42,
@@ -319,3 +308,10 @@ var response = await client.PostAsync(new CreateOrderItemRequest
     Quantity = 5
 });
 ```
+
+## References
+
+- [Attributes](./Attributes.md)
+- [UrlQueryBuilder Reference](./UrlQueryBuilder-Reference.md)
+- [Headers](./Headers.md)
+- [Request Models](./Request-Models.md)
