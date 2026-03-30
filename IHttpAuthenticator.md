@@ -2,7 +2,7 @@
 
 - [Overview](#overview)
 - [Interface Contract](#interface-contract)
-- [Built-in: HttpAuthenticator](#built-in-httpauthenticator)
+- [Built-in: AuthorizationHeaderAuthenticator](#built-in-authorizationheaderauthenticator)
 - [Global vs Per-Request Authenticator](#global-vs-per-request-authenticator)
 - [Pipeline Behavior](#pipeline-behavior)
 - [Custom Implementation Example](#custom-implementation-example)
@@ -54,14 +54,14 @@ Called when the server responds with **401 Unauthorized** or **403 Forbidden**. 
 - `true` -- re-authentication succeeded; the pipeline retries the request **once** with the cloned message.
 - `false` -- re-authentication failed or is not applicable; the original `401`/`403` response is returned as-is.
 
-## Built-in: HttpAuthenticator
+## Built-in: AuthorizationHeaderAuthenticator
 
-JanusRequest ships with `HttpAuthenticator`, a minimal implementation that sets the `Authorization` header with a scheme and value. It contains **no business logic** -- `HandleUnauthorizedAsync` always returns `false`.
+JanusRequest ships with `AuthorizationHeaderAuthenticator`, a minimal implementation that sets the `Authorization` header with a scheme and value. It contains **no business logic** -- `HandleUnauthorizedAsync` always returns `false`.
 
 ```csharp
 using JanusRequest;
 
-var authenticator = new HttpAuthenticator("Bearer", "my-token");
+var authenticator = new AuthorizationHeaderAuthenticator("Bearer", "my-token");
 
 using var client = new HttpApiClient("https://api.example.com");
 client.Settings = new HttpApiClientSettings
@@ -73,7 +73,7 @@ client.Settings = new HttpApiClientSettings
 var response = await client.GetAsync<MyResponse>("/resource");
 ```
 
-Use `HttpAuthenticator` when your token is static for the lifetime of the client and you do not need refresh logic. For anything more complex, implement `IHttpAuthenticator` directly.
+Use `AuthorizationHeaderAuthenticator` when your token is static for the lifetime of the client and you do not need refresh logic. For API key authentication via custom headers, use `ApiKeyAuthenticator` instead. For anything more complex, implement `IHttpAuthenticator` directly.
 
 ## Global vs Per-Request Authenticator
 
@@ -94,7 +94,7 @@ using JanusRequest;
 using var client = new HttpApiClient("https://api.example.com");
 client.Settings = new HttpApiClientSettings
 {
-    Authenticator = new HttpAuthenticator("Bearer", "global-token")
+    Authenticator = new AuthorizationHeaderAuthenticator("Bearer", "global-token")
 };
 
 // All requests use "global-token"
@@ -109,14 +109,14 @@ using JanusRequest;
 using var client = new HttpApiClient("https://api.example.com");
 client.Settings = new HttpApiClientSettings
 {
-    Authenticator = new HttpAuthenticator("Bearer", "global-token")
+    Authenticator = new AuthorizationHeaderAuthenticator("Bearer", "global-token")
 };
 
 var info = new HttpRequestInfo
 {
     Path = "/admin/resource",
     Method = "GET",
-    Authenticator = new HttpAuthenticator("Bearer", "admin-token")
+    Authenticator = new AuthorizationHeaderAuthenticator("Bearer", "admin-token")
 };
 
 // This specific request uses "admin-token", not "global-token"
@@ -238,3 +238,4 @@ These methods are simple one-time header assignments. They have **no awareness o
 
 - Use `SetBearerAuthentication` / `SetBasicAuthentication` for static credentials that do not expire during the client's lifetime.
 - Use `IHttpAuthenticator` when you need automatic token refresh, per-request credential selection, or any authentication logic that reacts to `401`/`403` responses.
+- Use `ApiKeyAuthenticator` when you need to send an API key via a custom header (default `X-API-Key`) with authenticator pipeline support.
