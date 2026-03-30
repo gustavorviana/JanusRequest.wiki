@@ -1,6 +1,20 @@
+## Table of Contents
+
+- [IRequestResponse\<TResponse\>](#irequestresponsetresponse)
+- [Collection Responses](#collection-responses)
+- [Request Attribute](#request-attribute)
+- [URL Path Templates](#url-path-templates)
+- [Query Parameters](#query-parameters)
+  - [GET Requests](#get-requests)
+- [Request Body](#request-body)
+- [Validation](#validation)
+- [Overriding Path and Method at Call Time](#overriding-path-and-method-at-call-time)
+- [Non-Standard Body Methods](#non-standard-body-methods)
+- [References](#references)
+
 ## IRequestResponse\<TResponse\>
 
-All typed request objects must implement `IRequestResponse<TResponse>`, where `TResponse` is the expected response type.
+All typed request objects must implement `IRequestResponse<TResponse>`, where `TResponse` is the expected response type:
 
 ```csharp
 public class MyResponse
@@ -42,8 +56,8 @@ public class CreateUserRequest : IRequestResponse<UserResponse>
 }
 ```
 
-- `Path` - URL path or template (supports `{placeholder}` syntax)
-- `Method` - HTTP method (default: `"GET"`)
+- `Path` -- URL path or template (supports `{placeholder}` syntax)
+- `Method` -- HTTP method (default: `"GET"`)
 
 ## URL Path Templates
 
@@ -108,7 +122,7 @@ public class SearchRequest : IRequestResponse<UserResponse[]>
 
 ## Request Body
 
-For POST, PUT, PATCH, and DELETE requests, properties not marked with special attributes (`[QueryArg]`, `[PathOnly]`, `[Header]`, `[HeaderCollection]`) are serialized as the request body.
+For POST, PUT, PATCH, and DELETE requests, properties not marked with special attributes (`[QueryArg]`, `[PathOnly]`, `[Header]`, `[HeaderCollection]`, `[Cookie]`, `[CookieCollection]`) are serialized as the request body.
 
 ```csharp
 [Request("/api/users", Method = "POST")]
@@ -180,7 +194,16 @@ var response = await client.SendAsync(request, info);
 ```
 
 Available flags:
-- `NonStandardBodyMethods.None` - Default, no body on GET/DELETE
-- `NonStandardBodyMethods.Get` - Allow body on GET
-- `NonStandardBodyMethods.Delete` - Allow body on DELETE
-- `NonStandardBodyMethods.All` - Allow body on both
+
+| Flag | Description |
+|---|---|
+| `NonStandardBodyMethods.None` | Default, no body on GET/DELETE |
+| `NonStandardBodyMethods.Get` | Allow body on GET |
+| `NonStandardBodyMethods.Delete` | Allow body on DELETE |
+| `NonStandardBodyMethods.All` | Allow body on both |
+
+## References
+
+- [Attributes](./Attributes.md)
+- [Serialization](./Serialization.md)
+- [HttpRequestInfoBuilder Reference](./HttpRequestInfoBuilder-Reference.md)
