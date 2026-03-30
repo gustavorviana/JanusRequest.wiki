@@ -46,7 +46,7 @@ namespace JanusRequest
 
 ## Setting a Logger on a Client Instance
 
-The `Logger` property is defined on `IHttpApiClientBase`, so it works with both `IHttpApiClient` and `IHttpApiDataClient`:
+The `Logger` property is defined on `IHttpApiClient`:
 
 ```csharp
 using JanusRequest;
