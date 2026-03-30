@@ -70,7 +70,7 @@ using JanusRequest;
 using var client = new HttpApiClient("https://api.example.com");
 client.Settings = new HttpApiClientSettings
 {
-    Authenticator = new HttpAuthenticator("Bearer", "my-token")
+    Authenticator = new AuthorizationHeaderAuthenticator("Bearer", "my-token")
 };
 ```
 
