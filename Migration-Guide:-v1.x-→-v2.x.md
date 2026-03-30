@@ -103,7 +103,29 @@ settings.DefaultMediaType = "application/xml";
 
 ---
 
-## 7. `AddJanusRequestClient` signature changed (DI)
+## 7. `IHttpApiClientLogger.LogResponse` signature changed
+
+`LogResponse` now receives a `TimeSpan elapsed` parameter measuring the time from sending the request to receiving the response.
+
+**Action:** Update all `IHttpApiClientLogger` implementations to include the new parameter.
+
+```csharp
+// v1.x
+public void LogResponse(HttpRequestMessage request, HttpResponseMessage response)
+{
+    Console.WriteLine($"<< {(int)response.StatusCode}");
+}
+
+// v2.x
+public void LogResponse(HttpRequestMessage request, HttpResponseMessage response, TimeSpan elapsed)
+{
+    Console.WriteLine($"<< {(int)response.StatusCode} ({elapsed.TotalMilliseconds:F0}ms)");
+}
+```
+
+---
+
+## 8. `AddJanusRequestClient` signature changed (DI)
 
 The `configureClient` parameter was removed from the primary overload. Configure the `HttpClient` via the returned `IHttpClientBuilder`.
 
@@ -135,7 +157,7 @@ services
 
 ---
 
-## 8. Named clients in DI
+## 9. Named clients in DI
 
 v2.x introduces named client support via `AddJanusRequestClient(name, configureClient)`.
 
@@ -154,7 +176,7 @@ var client = factory.CreateClient("payments");
 
 ---
 
-## 9. `DeserializationException`
+## 10. `DeserializationException`
 
 Deserialization errors are now wrapped in `DeserializationException` (extends `RequestException`) instead of being thrown as raw `JsonException`/`XmlException` etc.
 
@@ -177,7 +199,7 @@ catch (DeserializationException ex)
 
 ---
 
-## 10. New attributes
+## 11. New attributes
 
 v2.x adds attribute-based support for HTTP headers and cookies on request objects:
 
@@ -208,9 +230,9 @@ Properties marked with `[Header]`, `[HeaderCollection]`, `[Cookie]`, or `[Cookie
 
 ---
 
-## 11. Query string behavior for DELETE requests
+## 12. Query string behavior for DELETE requests
 
-In v1.x, `DELETE` requests sent all object properties as query string parameters (same as `GET`). In v2.x, `DELETE` is treated like `POST`/`PUT` — only properties marked with `[QueryArg]` are included in the query string.
+In v1.x, `DELETE` requests sent all object properties as query string parameters (same as `GET`). In v2.x, `DELETE` is treated like `POST`/`PUT` -- only properties marked with `[QueryArg]` are included in the query string.
 
 **Action:** If you relied on the old behavior, add `[QueryArg]` to the properties you want in the query string, or set `AllowNonStandardBody = NonStandardBodyMethods.Delete` on `HttpRequestInfo`.
 
@@ -234,8 +256,24 @@ public class DeleteItemRequest : IRequestResponse<DeleteResponse>
 
 ---
 
-## 12. `net45` removed from DI package
+## 13. `net45` removed from DI package
 
 `JanusRequest.Extensions.DependencyInjection` no longer targets `net45`. It now targets `netstandard2.0; net5.0; net6.0; net8.0`.
 
 **Action:** If you use the DI package on .NET Framework 4.5, you must upgrade to at least `net472` (via `netstandard2.0` compatibility).
+
+---
+
+## 14. New features in v2.x
+
+The following features are new in v2.x and do not require migration, but are worth knowing about:
+
+| Feature | Description | Reference |
+|---|---|---|
+| `IHttpApiDataClient` | New interface with `*DataAsync` methods that return `Task<TResponse>` directly and throw `RequestException` on non-2xx | [IHttpApiDataClient Reference](./IHttpApiDataClient-Reference.md) |
+| `IHttpAuthenticator` | Pluggable authenticator with automatic 401/403 retry and token refresh support | [IHttpAuthenticator](./IHttpAuthenticator.md) |
+| Per-request timeout | `HttpRequestInfo.Timeout` overrides `HttpClient.Timeout` for a single request | [HttpApiClient Reference](./HttpApiClient-&-IHttpApiClient-Reference.md#per-request-timeout) |
+| `ThrottleRetryHandler` | Configurable multi-retry handler with exponential backoff/jitter and RFC 9110 Retry-After support | [Response Handlers](./Response-Handlers.md#throttleretryhandler) |
+| Multiple loggers | `HttpApiClientSettings.AddLogger()` registers multiple loggers invoked on every event | [Logging](./Logging.md#multiple-loggers-via-settings) |
+| `LogResponseHeadersOnError` | Setting to include response headers in error logs | [Logging](./Logging.md#logresponseheadersonerror) |
+| `DI: IHttpApiClient` registration | `AddJanusRequestClient` now registers both `IHttpApiClient` and `IHttpApiDataClient` as transient services | [Dependency Injection](./Dependency-Injection.md#registered-services) |
