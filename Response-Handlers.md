@@ -1,222 +1,403 @@
-Handlers process HTTP responses for error mapping and automatic recovery. JanusRequest includes two built-in handlers: `HttpErrorHandler` for exception mapping and `ThrottleRecoveryHandler` for automatic retry on rate limiting.
+## Table of Contents
+
+- [Overview](#overview)
+- [Execution Pipeline](#execution-pipeline)
+- [HttpErrorHandler](#httperrorhandler)
+  - [Exception Mapping](#exception-mapping)
+  - [Exception Types](#exception-types)
+- [ThrottleRecoveryHandler](#throttlerecoveryhandler)
+- [ThrottleRetryHandler](#throttleretryhandler)
+  - [Constructor Parameters](#constructor-parameters)
+  - [Retryable Status Codes](#retryable-status-codes)
+  - [Delay Strategies](#delay-strategies)
+  - [Retry-After Support (RFC 9110)](#retry-after-support-rfc-9110)
+  - [Content Buffering](#content-buffering)
+- [Registering Handlers](#registering-handlers)
+- [Custom Handlers](#custom-handlers)
+- [Circuit Breaker (Planned)](#circuit-breaker-planned)
+- [References](#references)
+
+## Overview
+
+JanusRequest uses a handler pipeline to process HTTP responses. Two categories of handlers exist:
+
+| Category | Interface | Purpose |
+|---|---|---|
+| Recovery handlers | `IHttpRecoveryHandler` | Retry/re-send failed requests before returning to the caller |
+| Error handlers | `IHttpHandlerBase` (with `MapExceptionAsync`) | Map non-success responses to exceptions |
+
+Built-in handlers:
+
+| Handler | Category | Status Codes | Behavior |
+|---|---|---|---|
+| `HttpErrorHandler` | Error | Any non-2xx | Maps to `RequestException`, `ThrottlingException`, or `UnauthorizedAccessException` |
+| `ThrottleRecoveryHandler` | Recovery | 429 | Single retry after `Retry-After` delay |
+| `ThrottleRetryHandler` | Recovery | 408, 429, 503, 504 (default) | Configurable multi-retry with backoff/jitter |
+
+## Execution Pipeline
+
+When `HttpApiClient` receives a response, the following flow executes:
+
+1. `InternalSendRequestAsync` sends the request via `HttpClient.SendAsync`.
+2. If the response is `2xx`, it returns immediately.
+3. Otherwise, the handler pipeline looks for the first `IHttpRecoveryHandler` where `CanHandle(response)` returns `true`.
+4. If found, `RecoverAsync` executes -- the handler may re-send the request multiple times.
+5. The response from recovery (success or final failure) returns to the main flow.
+6. The main flow then checks for an `IHttpHandlerBase` with `MapExceptionAsync` (e.g., `HttpErrorHandler`) to map remaining errors to exceptions.
+
+The search is sequential: the first registered handler that accepts the response is the only one executed. Registration order in `SetHandlers` defines priority.
+
+```csharp
+// Order matters: the first compatible handler wins
+settings.SetHandlers(
+    new ThrottleRetryHandler(),   // Tries first for 408, 429, 503, 504
+    new HttpErrorHandler()        // Then maps remaining errors to exceptions
+);
+```
+
+> **Warning:** `IHttpRecoveryHandler` is evaluated in `InternalSendRequestAsync`, before `HttpErrorHandler`. The recovery handler gets a chance to recover the request before any exception is thrown.
 
 ## HttpErrorHandler
 
-The built-in error handler catches all non-2xx responses and maps them to typed exceptions:
-
-| Status Code | Exception | Details |
-|-------------|-----------|---------|
-| 401 Unauthorized | `UnauthorizedAccessException` | `"The server refused the API credentials."` |
-| 429 Too Many Requests | `ThrottlingException` | Includes `RetryAfter` and `RequestLimit` from response headers |
-| All other errors | `RequestException` | Includes status code, response body, headers, and request URL |
+Default error handler that maps non-success HTTP responses to exceptions.
 
 ```csharp
-var settings = new HttpApiClientSettings();
-settings.SetHandlers(new HttpErrorHandler());
-```
-
-### RequestException
-
-Thrown for most HTTP errors. Provides full context about the failure:
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `StatusCode` | `HttpStatusCode` | The HTTP status code |
-| `Response` | `string` | The response body content |
-| `Headers` | `IReadOnlyDictionary<string, IReadOnlyList<string>>` | Response headers |
-| `Url` | `string` | The request URL that failed |
-
-```csharp
-try
+public class HttpErrorHandler : IHttpHandlerBase
 {
-    var result = await client.GetAsync<MyResponse>("/api/data");
-}
-catch (RequestException ex)
-{
-    Console.WriteLine($"Status: {ex.StatusCode}");
-    Console.WriteLine($"Body: {ex.Response}");
-    Console.WriteLine($"URL: {ex.Url}");
+    public virtual bool CanHandle(HttpResponseMessage response);
+    public virtual Task<Exception> MapExceptionAsync(HttpResponseMessage response);
 }
 ```
 
-### ThrottlingException
+`CanHandle` returns `true` for any response where `IsSuccessStatusCode` is `false`.
 
-Thrown when the server responds with 429 (Too Many Requests):
+### Exception Mapping
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `RetryAfter` | `int` | Seconds until retry is allowed (from `Retry-After` header) |
-| `RequestLimit` | `int` | Maximum requests allowed in the rate limit window |
-| `IsFatal` | `bool` | Whether this error should not be retried |
-| `RetryAt` | `DateTime` | UTC time when retry is allowed (`UtcNow + RetryAfter`) |
+| Status Code | Exception Type | Details |
+|---|---|---|
+| 429 | `ThrottlingException` | Includes `RetryAfter` and `RequestLimit` from response headers |
+| 401 | `UnauthorizedAccessException` | Message: "The server refused the API credentials." |
+| All others | `RequestException` | Includes `StatusCode`, response body, headers, and request URL |
 
-The `RequestLimit` value is extracted from the first available header: `X-RateLimit-Limit`, `X-Rate-Limit-Limit`, `RequestLimit`, or `Rate-Limit-Limit`.
+### Exception Types
 
-### DeserializationException
-
-Extends `RequestException`. Thrown when the response body cannot be deserialized into the expected type:
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Content` | `string` | The raw response content that failed to deserialize |
-| `TargetType` | `Type` | The target type for deserialization |
-| `InnerException` | `Exception` | The original deserialization error |
+**RequestException**
 
 ```csharp
-try
+public class RequestException : Exception
 {
-    var result = await client.GetAsync<MyResponse>("/api/data");
+    public HttpStatusCode StatusCode { get; }
+    public string Response { get; }
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Headers { get; }
+    public string Url { get; set; }
 }
-catch (DeserializationException ex)
+```
+
+**ThrottlingException**
+
+Thrown for `429 Too Many Requests` responses:
+
+```csharp
+public class ThrottlingException : Exception
 {
-    Console.WriteLine($"Failed to deserialize to {ex.TargetType.Name}");
-    Console.WriteLine($"Raw content: {ex.Content}");
+    public int RetryAfter { get; }
+    public int RequestLimit { get; }
 }
 ```
 
 ## ThrottleRecoveryHandler
 
-Automatically retries requests that receive a 429 response. Reads the `Retry-After` header, waits for the specified duration, then resends the original request.
+Simple recovery handler for `429 Too Many Requests`. Performs a single retry after waiting for the `Retry-After` header value.
 
 ```csharp
+using JanusRequest.HttpHandlers;
+
 var settings = new HttpApiClientSettings();
-settings.SetHandlers(new HttpErrorHandler(), new ThrottleRecoveryHandler());
+settings.SetHandlers(new ThrottleRecoveryHandler());
 ```
 
-With this configuration, 429 responses are handled transparently — the caller does not see the throttling unless the retry also fails.
+Behavior:
 
-## Execution Pipeline
+1. Checks if the status code is `429`.
+2. Reads `Retry-After` header via `GetRetryAfter()` (parsed as integer seconds; returns `0` if absent).
+3. Disposes the original response.
+4. Waits for the indicated duration.
+5. Re-sends the request once via `context.ResendAsync()`.
 
-When a request receives a non-2xx response, handlers are evaluated in two phases:
+> **Warning:** Unlike `ThrottleRetryHandler`, this handler performs only one retry. If the retry also returns `429`, the response is returned to the caller without further attempts.
+
+When to use each handler:
+
+| Scenario | Recommended Handler |
+|---|---|
+| Simple rate limiting with reliable Retry-After | `ThrottleRecoveryHandler` |
+| Varied transient errors (timeout, 503, 429) | `ThrottleRetryHandler` |
+| Multiple retries with backoff needed | `ThrottleRetryHandler` |
+| High-concurrency scenarios | `ThrottleRetryHandler` with `Jitter` |
+
+## ThrottleRetryHandler
+
+Full-featured retry handler for transient HTTP errors. Supports multiple retry attempts with configurable delay strategies and respects the `Retry-After` header per RFC 9110.
+
+### Constructor Parameters
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `maxRetries` | `int` | `3` | Maximum retry attempts. Minimum: 1. |
+| `baseDelaySeconds` | `double` | `1.0` | Base delay in seconds (used when no `Retry-After` header is present). Must be positive. |
+| `maxDelaySeconds` | `double` | `60.0` | Maximum delay cap in seconds. Must be positive. |
+| `delayStrategy` | `RetryDelayStrategy` | `ExponentialBackoff` | Strategy for computing delays between retries. |
+| `retryStatusCodes` | `IEnumerable<int>` | `{408, 429, 503, 504}` | Set of HTTP status codes that trigger retry. |
+
+Available constructors:
+
+```csharp
+// All defaults: 3 retries, 1s base, 60s max, ExponentialBackoff
+new ThrottleRetryHandler()
+
+// Custom retry/delay parameters, ExponentialBackoff
+new ThrottleRetryHandler(maxRetries: 5, baseDelaySeconds: 2.0, maxDelaySeconds: 120.0)
+
+// Specific strategy
+new ThrottleRetryHandler(maxRetries: 5, baseDelaySeconds: 2.0, maxDelaySeconds: 120.0, RetryDelayStrategy.Jitter)
+
+// Custom status codes
+new ThrottleRetryHandler(maxRetries: 3, baseDelaySeconds: 1.0, maxDelaySeconds: 60.0,
+    RetryDelayStrategy.ExponentialBackoff, new[] { 500, 502, 503 })
+```
+
+Constructor validations:
+
+- `maxRetries < 1` throws `ArgumentOutOfRangeException`
+- `baseDelaySeconds <= 0` throws `ArgumentOutOfRangeException`
+- `maxDelaySeconds <= 0` throws `ArgumentOutOfRangeException`
+
+### Retryable Status Codes
+
+Default retryable status codes:
+
+| Status Code | Name | Typical Scenario |
+|---|---|---|
+| 408 | Request Timeout | Server timed out waiting for the request |
+| 429 | Too Many Requests | Rate limiting |
+| 503 | Service Unavailable | Server temporarily unavailable |
+| 504 | Gateway Timeout | Proxy/gateway did not receive a timely response |
+
+To customize:
+
+```csharp
+var handler = new ThrottleRetryHandler(
+    maxRetries: 3,
+    baseDelaySeconds: 1.0,
+    maxDelaySeconds: 60.0,
+    delayStrategy: RetryDelayStrategy.ExponentialBackoff,
+    retryStatusCodes: new[] { 500, 502, 503, 504 });
+```
+
+> **Warning:** When providing custom status codes, the defaults (408, 429) are not included automatically. Add them explicitly if needed.
+
+### Delay Strategies
+
+The `RetryDelayStrategy` enum controls how delays are computed when no `Retry-After` header is present.
+
+#### ExponentialBackoff
+
+Formula: `baseDelay * 2^(attempt - 1)`
+
+With `baseDelaySeconds = 1.0`:
+
+| Attempt | Calculation | Delay |
+|---|---|---|
+| 1 | 1 * 2^0 | 1s |
+| 2 | 1 * 2^1 | 2s |
+| 3 | 1 * 2^2 | 4s |
+| 4 | 1 * 2^3 | 8s |
+| 5 | 1 * 2^4 | 16s |
+
+The delay is capped at `maxDelaySeconds`.
+
+#### Jitter
+
+Formula: `baseDelay * 2^(attempt - 1) * random(0.5, 1.5)`
+
+Applies exponential backoff then multiplies by a random factor between 0.5 (inclusive) and 1.5 (exclusive). This spreads retries from multiple clients over time, avoiding thundering herd.
+
+With `baseDelaySeconds = 10.0`, attempt 1:
+
+- Minimum: `10 * 1 * 0.5 = 5s`
+- Maximum: `10 * 1 * 1.5 = 15s`
+
+With `baseDelaySeconds = 10.0`, attempt 2:
+
+- Minimum: `10 * 2 * 0.5 = 10s`
+- Maximum: `10 * 2 * 1.5 = 30s`
+
+The delay is also capped at `maxDelaySeconds`.
+
+### Retry-After Support (RFC 9110)
+
+When the response includes a `Retry-After` header, the handler respects the server-specified value directly -- no backoff or jitter is applied. The header value takes absolute priority over the configured delay strategy.
+
+Two formats are supported per RFC 9110 section 10.2.3:
+
+**delay-seconds** -- a non-negative integer representing seconds:
 
 ```
-Request → HTTP Response
-           │
-           ├─ 2xx → Success (return response)
-           │
-           └─ Non-2xx
-               │
-               ├─ Phase 1: Recovery
-               │   Search for IHttpRecoveryHandler where CanHandle() is true
-               │   If found → RecoverAsync() → return new response
-               │
-               └─ Phase 2: Error Mapping
-                   Search for HttpErrorHandler where CanHandle() is true
-                   If found → MapExceptionAsync() → throw exception
-                   If not found → return response as-is
+Retry-After: 120
 ```
 
-**Recovery handlers run first.** If a recovery handler exists and `CanHandle()` returns true, it gets the chance to retry the request before any error mapping occurs. If recovery succeeds (returns 2xx), the error handler is never invoked.
+The handler waits exactly 120 seconds (capped at `maxDelaySeconds`).
+
+**HTTP-date** -- an IMF-fixdate timestamp:
+
+```
+Retry-After: Fri, 31 Dec 2025 23:59:59 GMT
+```
+
+The handler computes the difference between the indicated date and `DateTime.UtcNow`. If the date has already passed, the delay is zero.
+
+Accepted date formats:
+
+| Format | Example |
+|---|---|
+| IMF-fixdate (preferred) | `Fri, 31 Dec 2025 23:59:59 GMT` |
+| RFC 7231 | `Fri, 31 Dec 2025 23:59:59 GMT` |
+| RFC 850 (obsolete) | `Friday, 31-Dec-25 23:59:59 GMT` |
+| ANSI C asctime | `Fri Dec 31 23:59:59 2025` |
+
+### Content Buffering
+
+.NET's `HttpRequestMessage` is single-use -- it cannot be sent more than once. To work around this, `HttpRecoveryContext` clones the request before each re-send via `CloneRequestAsync`. The clone preserves:
+
+- HTTP method and URI
+- HTTP version
+- Request headers
+- Body content (read as `byte[]` and recreated as `ByteArrayContent`)
+- Content headers
+- Request options/properties (per .NET version)
+
+This allows requests with a body (POST, PUT, PATCH) to be retried without data loss.
 
 ## Registering Handlers
 
-Use `SetHandlers` on `HttpApiClientSettings` to register handlers:
+Handlers are registered via `HttpApiClientSettings.SetHandlers()`:
 
 ```csharp
+using JanusRequest;
+using JanusRequest.HttpHandlers;
+
 var settings = new HttpApiClientSettings();
 settings.SetHandlers(
-    new HttpErrorHandler(),
-    new ThrottleRecoveryHandler()
+    new ThrottleRetryHandler(maxRetries: 3, baseDelaySeconds: 1.0, maxDelaySeconds: 30.0),
+    new HttpErrorHandler()
 );
 
-var client = new HttpApiClient(new HttpClient())
-{
-    Settings = settings
-};
+var client = new HttpApiClient("https://api.example.com");
+client.Settings = settings;
 ```
 
-The order of registration does not matter — handlers are selected by type and `CanHandle()` evaluation, not by position.
+Key points:
 
-## Creating Custom Handlers
+- `SetHandlers` accepts `params IHttpHandlerBase[]` -- any combination of recovery handlers and error handlers.
+- Returns the `HttpApiClientSettings` instance for method chaining.
+- Calling `SetHandlers` again replaces all previously registered handlers.
+- Handler registration order defines evaluation priority.
 
-### Custom Error Handler
-
-Subclass `HttpErrorHandler` to customize exception mapping:
+To configure globally:
 
 ```csharp
-public class MyErrorHandler : HttpErrorHandler
+HttpApiClientSettings.Default = new HttpApiClientSettings().SetHandlers(
+    new ThrottleRetryHandler(),
+    new HttpErrorHandler()
+);
+
+// All HttpApiClient instances created without explicit Settings will use these handlers
+var client = new HttpApiClient("https://api.example.com");
+```
+
+## Custom Handlers
+
+To implement a custom recovery handler, implement `IHttpRecoveryHandler`:
+
+```csharp
+using System.Net.Http;
+using System.Threading.Tasks;
+using JanusRequest.HttpHandlers;
+
+public class AuthTokenRefreshHandler : IHttpRecoveryHandler
 {
-    public override async Task<Exception> MapExceptionAsync(HttpResponseMessage response)
+    private readonly Func<Task<string>> _refreshToken;
+
+    public AuthTokenRefreshHandler(Func<Task<string>> refreshToken)
     {
-        if (response.StatusCode == HttpStatusCode.Forbidden)
-        {
-            var body = await response.Content.ReadAsStringAsync();
-            return new ForbiddenException(body);
-        }
-
-        // Fall back to default mapping for other status codes
-        return await base.MapExceptionAsync(response);
+        _refreshToken = refreshToken;
     }
-}
-```
 
-Register it instead of the default:
-
-```csharp
-settings.SetHandlers(new MyErrorHandler(), new ThrottleRecoveryHandler());
-```
-
-You can also override `CanHandle` to narrow the scope:
-
-```csharp
-public class ClientErrorHandler : HttpErrorHandler
-{
-    public override bool CanHandle(HttpResponseMessage response)
-        => (int)response.StatusCode >= 400 && (int)response.StatusCode < 500;
-}
-```
-
-### Custom Recovery Handler
-
-Implement `IHttpRecoveryHandler` for automatic retry logic:
-
-```csharp
-public class ServiceUnavailableRecoveryHandler : IHttpRecoveryHandler
-{
     public bool CanHandle(HttpResponseMessage response)
-        => response.StatusCode == HttpStatusCode.ServiceUnavailable;
+    {
+        return response.StatusCode == System.Net.HttpStatusCode.Unauthorized;
+    }
 
     public async Task<HttpResponseMessage> RecoverAsync(HttpRecoveryContext context)
     {
-        // Wait 2 seconds before retrying
-        await Task.Delay(2000, context.CancellationToken);
+        var newToken = await _refreshToken();
+
+        context.Request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", newToken);
+
+        context.Response.Dispose();
+
         return await context.ResendAsync();
     }
 }
 ```
 
-#### HttpRecoveryContext
+The interface requires two members:
 
-The context passed to `RecoverAsync` provides everything needed for recovery:
+| Member | Description |
+|---|---|
+| `bool CanHandle(HttpResponseMessage response)` | Returns `true` if this handler should process the response. Inherited from `IHttpHandlerBase`. |
+| `Task<HttpResponseMessage> RecoverAsync(HttpRecoveryContext context)` | Executes recovery logic and returns the new response. |
+
+`HttpRecoveryContext` provides:
 
 | Property | Type | Description |
-|----------|------|-------------|
-| `Client` | `HttpClient` | The HTTP client for sending requests |
-| `Request` | `HttpRequestMessage` | The original request that failed |
-| `Response` | `HttpResponseMessage` | The failed response |
-| `CancellationToken` | `CancellationToken` | Token for cancelling the recovery |
-
-| Method | Description |
-|--------|-------------|
-| `ResendAsync()` | Resends the original request using the same client and cancellation token |
+|---|---|---|
+| `Client` | `HttpClient` | The HttpClient used for the original request. |
+| `Request` | `HttpRequestMessage` | The original request. |
+| `Response` | `HttpResponseMessage` | The failed response. |
+| `CancellationToken` | `CancellationToken` | Cancellation token for the operation. |
+| `ResendAsync()` | `Task<HttpResponseMessage>` | Clones and re-sends the request. |
 
 ### Combining Handlers
 
-Register multiple handlers together — each is evaluated independently:
-
 ```csharp
+using JanusRequest;
+using JanusRequest.HttpHandlers;
+
+var settings = new HttpApiClientSettings();
 settings.SetHandlers(
-    new MyErrorHandler(),                          // custom error mapping
-    new ThrottleRecoveryHandler(),                 // retry on 429
-    new ServiceUnavailableRecoveryHandler()         // retry on 503
+    new AuthTokenRefreshHandler(async () => "new-jwt-token"),
+    new ThrottleRetryHandler(maxRetries: 3, baseDelaySeconds: 1.0, maxDelaySeconds: 30.0),
+    new HttpErrorHandler()
 );
+
+var client = new HttpApiClient("https://api.example.com");
+client.Settings = settings;
+
+// Flow:
+// 1. If 401: AuthTokenRefreshHandler refreshes the token and re-sends
+// 2. If 429/408/503/504: ThrottleRetryHandler retries with backoff
+// 3. Other errors: HttpErrorHandler throws exception
 ```
 
-## Exception Reference
+## Circuit Breaker (Planned)
 
-| Exception | Base Class | Thrown When |
-|-----------|------------|-------------|
-| `RequestException` | `Exception` | Non-2xx response (general) |
-| `ThrottlingException` | `Exception` | 429 Too Many Requests |
-| `DeserializationException` | `RequestException` | Response body cannot be deserialized |
-| `UnauthorizedAccessException` | `SystemException` | 401 Unauthorized |
+A circuit breaker handler is planned for a future release. It will prevent requests from being sent to a service that is known to be unavailable, failing fast instead of waiting for timeouts.
+
+For design details and current status, see [Circuit Breaker Design](../docs/circuit-breaker.md).
+
+## References
+
+- [RFC 9110 -- HTTP Semantics, Section 10.2.3 (Retry-After)](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)
+- [Exponential Backoff and Jitter (AWS Architecture Blog)](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)
