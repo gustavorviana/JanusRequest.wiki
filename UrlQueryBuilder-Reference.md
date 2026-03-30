@@ -1,7 +1,5 @@
 `UrlQueryBuilder` constructs URL query strings from objects and key-value pairs. It provides a fluent interface for building query parameters with support for object serialization, attribute-based filtering, and URL encoding.
 
----
-
 ## Table of Contents
 
 - [Constructors](#constructors)
@@ -10,8 +8,7 @@
 - [Merging and Combining](#merging-and-combining)
 - [Building URLs](#building-urls)
 - [Query Construction and NonStandardBodyMethods](#query-construction-and-nonstandardbodymethods)
-
----
+- [References](#references)
 
 ## Constructors
 
@@ -29,8 +26,6 @@ var settings = new HttpApiClientSettings
 };
 var query = new UrlQueryBuilder(settings);
 ```
-
----
 
 ## Setting Parameters
 
@@ -83,13 +78,11 @@ query.Set("page", 1).Set("page", 2);
 // ?page=2  (first value is replaced)
 ```
 
----
-
 ## Adding from Objects
 
 ### `Add(object obj, bool strictQueryArgs = false)`
 
-Extracts properties from an object and adds them as query parameters. Supports nested objects and attribute-based filtering.
+Extracts properties from an object and adds them as query parameters.
 
 #### Simple object
 
@@ -194,11 +187,9 @@ query.AddRange(new List<KeyValuePair<string, string>>
 // ?key1=value1&key2=value2
 ```
 
----
-
 ## Merging and Combining
 
-### `Merge(UrlQueryBuilder query)` — Creates a new builder
+### `Merge(UrlQueryBuilder query)` -- Creates a new builder
 
 Returns a **new** `UrlQueryBuilder` containing parameters from both builders. Neither original is modified.
 
@@ -211,7 +202,7 @@ var merged = query1.Merge(query2);
 // query1 and query2 are unchanged
 ```
 
-### `AddAll(UrlQueryBuilder query)` — Mutates the current builder
+### `AddAll(UrlQueryBuilder query)` -- Mutates the current builder
 
 Adds all parameters from another builder into the current one.
 
@@ -222,8 +213,6 @@ var query2 = new UrlQueryBuilder().Set("new", "item");
 query1.AddAll(query2);
 // query1: ?existing=value&new=item
 ```
-
----
 
 ## Building URLs
 
@@ -259,8 +248,6 @@ var empty = new UrlQueryBuilder();
 empty.ToString(); // ""
 ```
 
----
-
 ## Query Construction and NonStandardBodyMethods
 
 The `UrlQueryBuilder` plays a key role in how request properties are mapped when using `HttpRequestInfoBuilder`. The behavior depends on the HTTP method and the `NonStandardBodyMethods` flag.
@@ -277,7 +264,7 @@ public class SearchRequest : IRequestResponse<SearchResponse>
     public int Page { get; set; }
 }
 
-// GET request — all properties go to query string
+// GET request -- all properties go to query string
 var response = await client.GetAsync(new SearchRequest { Query = "laptop", Page = 1 });
 // GET /api/search?Query=laptop&Page=1
 ```
@@ -313,9 +300,15 @@ var response = await client.GetAsync(
 ### Summary table
 
 | Method | `AllowNonStandardBody` | Properties in query | Properties in body |
-|--------|----------------------|--------------------|--------------------|
+|---|---|---|---|
 | GET | `None` (default) | All (except `[QueryIgnore]`, `[PathOnly]`) | None |
 | GET | `Get` or `All` | Only `[QueryArg]` | Everything else |
 | DELETE | `None` (default) | All (except `[QueryIgnore]`, `[PathOnly]`) | None |
 | DELETE | `Delete` or `All` | Only `[QueryArg]` | Everything else |
 | POST/PUT/PATCH | Any | Only `[QueryArg]` | Everything else |
+
+## References
+
+- [Attributes](./Attributes.md)
+- [Request Models](./Request-Models.md)
+- [HttpRequestInfoBuilder Reference](./HttpRequestInfoBuilder-Reference.md)
