@@ -1,3 +1,20 @@
+## Table of Contents
+
+- [Default Behavior](#default-behavior)
+- [Setting Up Handlers](#setting-up-handlers)
+- [HttpErrorHandler](#httperrorhandler)
+  - [Exception Mapping](#exception-mapping)
+- [ThrottleRecoveryHandler](#throttlerecoveryhandler)
+- [ThrottleRetryHandler](#throttleretryhandler)
+- [RequestException](#requestexception)
+- [ThrottlingException](#throttlingexception)
+- [DeserializationException](#deserializationexception)
+- [Custom Error Handlers](#custom-error-handlers)
+- [Custom Recovery Handlers](#custom-recovery-handlers)
+  - [HttpRecoveryContext](#httprecoverycontext)
+- [Handler Order](#handler-order)
+- [References](#references)
+
 ## Default Behavior
 
 By default, `HttpApiClient` returns the response without throwing for non-success status codes. To enable automatic error mapping, register handlers.
@@ -7,8 +24,8 @@ By default, `HttpApiClient` returns the response without throwing for non-succes
 ```csharp
 var settings = new HttpApiClientSettings();
 settings.SetHandlers(
-    new HttpErrorHandler(),
-    new ThrottleRecoveryHandler()
+    new ThrottleRetryHandler(),
+    new HttpErrorHandler()
 );
 
 var client = new HttpApiClient("https://api.example.com")
@@ -19,10 +36,12 @@ var client = new HttpApiClient("https://api.example.com")
 
 ## HttpErrorHandler
 
-Maps HTTP error responses to .NET exceptions:
+Maps HTTP error responses to .NET exceptions.
+
+### Exception Mapping
 
 | Status Code | Exception |
-|-------------|-----------|
+|---|---|
 | 429 (Too Many Requests) | `ThrottlingException` |
 | 401 (Unauthorized) | `UnauthorizedAccessException` |
 | Other errors | `RequestException` |
@@ -56,20 +75,41 @@ catch (RequestException ex)
 
 ## ThrottleRecoveryHandler
 
-Automatically retries requests that receive a 429 response, respecting the `Retry-After` header:
+Simple recovery handler for `429 Too Many Requests`. Performs a single retry after waiting for the `Retry-After` header value.
 
 ```csharp
 settings.SetHandlers(
-    new HttpErrorHandler(),
-    new ThrottleRecoveryHandler()
+    new ThrottleRecoveryHandler(),
+    new HttpErrorHandler()
 );
 ```
 
 When a 429 is received:
+
 1. Reads `Retry-After` header (seconds)
 2. Waits the specified duration
 3. Automatically resends the request
 4. If recovery fails, the error flows to `HttpErrorHandler`
+
+## ThrottleRetryHandler
+
+Full-featured retry handler for transient HTTP errors. Supports multiple retry attempts with configurable delay strategies and respects the `Retry-After` header per RFC 9110.
+
+Default retryable status codes: 408, 429, 503, 504.
+
+```csharp
+settings.SetHandlers(
+    new ThrottleRetryHandler(maxRetries: 5, baseDelaySeconds: 2.0, maxDelaySeconds: 120.0),
+    new HttpErrorHandler()
+);
+```
+
+Available delay strategies:
+
+- `RetryDelayStrategy.ExponentialBackoff` -- `baseDelay * 2^(attempt - 1)` (default)
+- `RetryDelayStrategy.Jitter` -- exponential backoff multiplied by a random factor between 0.5 and 1.5
+
+For a full reference, see [Response Handlers](./Response-Handlers.md#throttleretryhandler).
 
 ## RequestException
 
@@ -125,8 +165,6 @@ public class DeserializationException : RequestException
     // InnerException contains the original deserialization error (JsonException, etc.)
 }
 ```
-
-This is useful when an API returns unexpected content (e.g., HTML error page instead of JSON) and you need to inspect the actual response.
 
 ## Custom Error Handlers
 
@@ -184,6 +222,8 @@ public class HttpRecoveryContext
 }
 ```
 
+`ResendAsync` clones the original request (preserving method, URI, headers, body, and options) before re-sending, avoiding the `InvalidOperationException` that occurs when sending an already-sent `HttpRequestMessage`.
+
 ## Handler Order
 
 Handlers are checked in registration order. The first handler whose `CanHandle` returns `true` processes the response.
@@ -193,8 +233,13 @@ Handlers are checked in registration order. The first handler whose `CanHandle` 
 
 ```csharp
 settings.SetHandlers(
-    new ThrottleRecoveryHandler(),  // Checked first for 429
-    new RetryOnServerErrorHandler(), // Checked for 5xx
-    new HttpErrorHandler()           // Catches everything else
+    new ThrottleRetryHandler(),          // Retries on 408, 429, 503, 504 with backoff
+    new RetryOnServerErrorHandler(),     // Retries on other 5xx
+    new HttpErrorHandler()               // Maps remaining errors to exceptions
 );
 ```
+
+## References
+
+- [Response Handlers](./Response-Handlers.md)
+- [Configuration Settings](./Configuration-Settings.md)
