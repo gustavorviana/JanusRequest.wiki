@@ -1,6 +1,24 @@
+## Table of Contents
+
+- [Custom Response Deserializers](#custom-response-deserializers)
+  - [Register via Attribute](#register-via-attribute)
+  - [Register via Settings](#register-via-settings)
+- [Custom Logging](#custom-logging)
+- [HttpApiClientSettings](#httpapiclientsettings)
+  - [Setting Handlers](#setting-handlers)
+  - [Setting Content Translators](#setting-content-translators)
+  - [Manual Deserialization](#manual-deserialization)
+  - [Manual Serialization](#manual-serialization)
+- [UrlQueryBuilder](#urlquerybuilder)
+- [HttpRequestInfoBuilder](#httprequestinfobuilder)
+- [Raw HTTP Access](#raw-http-access)
+- [Client Lifecycle](#client-lifecycle)
+- [Default Settings](#default-settings)
+- [Cookies](#cookies)
+
 ## Custom Response Deserializers
 
-For responses that need special deserialization logic, implement `IResponseDeserializer<TResponse>`:
+For responses requiring special deserialization logic, implement `IResponseDeserializer<TResponse>`:
 
 ```csharp
 public class CsvDeserializer : IResponseDeserializer<CsvData>
@@ -47,9 +65,9 @@ public class ConsoleLogger : IHttpApiClientLogger
         Console.WriteLine($">> {request.Method} {request.RequestUri}");
     }
 
-    public void LogResponse(HttpResponseMessage response)
+    public void LogResponse(HttpRequestMessage request, HttpResponseMessage response, TimeSpan elapsed)
     {
-        Console.WriteLine($"<< {(int)response.StatusCode} {response.ReasonPhrase}");
+        Console.WriteLine($"<< {(int)response.StatusCode} {response.ReasonPhrase} ({elapsed.TotalMilliseconds:F0}ms)");
     }
 
     public void LogError(Exception ex, HttpRequestMessage request, HttpResponseMessage response)
@@ -62,6 +80,15 @@ var client = new HttpApiClient("https://api.example.com")
 {
     Logger = new ConsoleLogger()
 };
+```
+
+Multiple loggers can be registered via settings:
+
+```csharp
+var settings = new HttpApiClientSettings();
+settings
+    .AddLogger(new ConsoleLogger())
+    .AddLogger(new MetricsLogger());
 ```
 
 ## HttpApiClientSettings
@@ -87,7 +114,10 @@ var settings = new HttpApiClientSettings
     ValidateRequest = true,
 
     // Log response headers on error (default: false)
-    LogResponseHeadersOnError = false
+    LogResponseHeadersOnError = false,
+
+    // Global authenticator (default: null)
+    Authenticator = new AuthorizationHeaderAuthenticator("Bearer", "my-token")
 };
 ```
 
@@ -95,7 +125,7 @@ var settings = new HttpApiClientSettings
 
 ```csharp
 settings.SetHandlers(
-    new ThrottleRecoveryHandler(),
+    new ThrottleRetryHandler(),
     new HttpErrorHandler()
 );
 ```
@@ -228,3 +258,10 @@ var info = new HttpRequestInfo
 var response = await client.GetAsync(request, info);
 // Sends: Cookie: session=abc123; preferences=dark-mode
 ```
+
+## References
+
+- [Configuration Settings](./Configuration-Settings.md)
+- [Logging](./Logging.md)
+- [UrlQueryBuilder Reference](./UrlQueryBuilder-Reference.md)
+- [HttpRequestInfoBuilder Reference](./HttpRequestInfoBuilder-Reference.md)
