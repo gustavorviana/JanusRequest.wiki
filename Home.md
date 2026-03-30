@@ -1,6 +1,3 @@
-Welcome to the JanusRequest wiki!
-# Getting Started
-
 ## Table of Contents
 
 - [Installation](#installation)
