@@ -1,4 +1,4 @@
-> **⚠️ Upgrading from v1.x?** This version contains breaking changes. See the [Migration Guide: v1.x → v2.x](https://github.com/gustavorviana/JanusRequest/wiki/Migration-Guide:-v1.x-%E2%86%92-v2.x) before updating.
+> **⚠️ Upgrading from v1.x?** This version contains breaking changes. See the [Migration Guide: v1.x → v2.x](https://github.com/gustavorviana/JanusRequest/wiki/Migration-Guide-v1.x-to-v2.x) before updating.
 
 ## Table of Contents
 
