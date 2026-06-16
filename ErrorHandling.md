@@ -7,6 +7,7 @@
 - [ThrottleRecoveryHandler](#throttlerecoveryhandler)
 - [ThrottleRetryHandler](#throttleretryhandler)
 - [RequestException](#requestexception)
+- [ProblemDetailsException](#problemdetailsexception)
 - [ThrottlingException](#throttlingexception)
 - [DeserializationException](#deserializationexception)
 - [Custom Error Handlers](#custom-error-handlers)
@@ -18,6 +19,8 @@
 ## Default Behavior
 
 By default, `HttpApiClient` returns the response without throwing for non-success status codes. To enable automatic error mapping, register handlers.
+
+When using the `*DataAsync` methods on `IHttpApiDataClient`, errors are always thrown: `ProblemDetailsException` when the response body conforms to RFC 9457, `RequestException` otherwise. See [Problem Details](./Problem-Details.md) for details.
 
 ## Setting Up Handlers
 
@@ -36,15 +39,15 @@ var client = new HttpApiClient("https://api.example.com")
 
 ## HttpErrorHandler
 
-Maps HTTP error responses to .NET exceptions.
+Default implementation of `IHttpErrorHandler`. Maps HTTP error responses (status code >= 400) to .NET exceptions. 1xx and 3xx responses are not considered errors.
 
 ### Exception Mapping
 
 | Status Code | Exception |
 |---|---|
 | 429 (Too Many Requests) | `ThrottlingException` |
-| 401 (Unauthorized) | `UnauthorizedAccessException` |
-| Other errors | `RequestException` |
+| Any 4xx/5xx with RFC 9457 problem details body | `ProblemDetailsException` |
+| Any other 4xx/5xx | `RequestException` |
 
 ```csharp
 try
@@ -57,9 +60,10 @@ catch (ThrottlingException ex)
     Console.WriteLine($"Retry at: {ex.RetryAt}");
     Console.WriteLine($"Request limit: {ex.RequestLimit}");
 }
-catch (UnauthorizedAccessException)
+catch (ProblemDetailsException ex)
 {
-    Console.WriteLine("Authentication failed");
+    // Most specific: RFC 9457 problem+json bodies (also a RequestException)
+    Console.WriteLine($"{ex.Title}: {ex.Detail}");
 }
 catch (RequestException ex)
 {
@@ -67,10 +71,18 @@ catch (RequestException ex)
     Console.WriteLine($"Response: {ex.Response}");
     Console.WriteLine($"URL: {ex.Url}");
 
-    // Access response headers
     foreach (var header in ex.Headers)
         Console.WriteLine($"{header.Key}: {string.Join(", ", header.Value)}");
 }
+```
+
+To throw a specific exception for a given status (for example, your own `AuthenticationFailedException` for 401), implement `IHttpErrorHandler` with a status-specific `CanHandle` and register it **before** the default handler — first match wins:
+
+```csharp
+settings.SetHandlers(
+    new UnauthorizedHandler(),  // CanHandle returns true only for 401
+    new HttpErrorHandler()      // fallback for all other 4xx/5xx
+);
 ```
 
 ## ThrottleRecoveryHandler
@@ -125,6 +137,36 @@ public class RequestException : Exception
 }
 ```
 
+## ProblemDetailsException
+
+Thrown by `*DataAsync` methods (and by `RestApiResponse.EnsureSuccessStatusCode()`) when the error response is an RFC 9457 problem details document. Extends `RequestException`, so a single `catch (RequestException)` still works.
+
+```csharp
+public class ProblemDetailsException : RequestException
+{
+    public ProblemDetails Problem { get; }
+    public string Type { get; }
+    public string Title { get; }
+    public string Detail { get; }
+    public string Instance { get; }
+    public IReadOnlyDictionary<string, ProblemExtensionNode> Extensions { get; }
+}
+```
+
+```csharp
+try
+{
+    var user = await client.GetDataAsync<UserResponse>("/users/42");
+}
+catch (ProblemDetailsException ex)
+{
+    Console.WriteLine($"{ex.Title}: {ex.Detail}");
+    // ex.Problem.Extensions for additional members (e.g. validation errors, traceId)
+}
+```
+
+For the full reference, see [Problem Details](./Problem-Details.md).
+
 ## ThrottlingException
 
 Contains rate limiting information:
@@ -168,7 +210,7 @@ public class DeserializationException : RequestException
 
 ## Custom Error Handlers
 
-Extend `HttpErrorHandler` to customize error mapping:
+Implement `IHttpErrorHandler` directly when you want full control, or extend `HttpErrorHandler` to reuse the default mapping (problem details, throttling) and override pieces:
 
 ```csharp
 public class CustomErrorHandler : HttpErrorHandler
@@ -178,6 +220,19 @@ public class CustomErrorHandler : HttpErrorHandler
         // Custom throttling behavior
         return base.OnThrottling(response);
     }
+}
+```
+
+Implementing the interface from scratch:
+
+```csharp
+public class UnauthorizedHandler : IHttpErrorHandler
+{
+    public bool CanHandle(HttpResponseMessage response)
+        => response.StatusCode == HttpStatusCode.Unauthorized;
+
+    public Task<Exception> MapExceptionAsync(HttpResponseMessage response, HttpApiClientSettings settings)
+        => Task.FromResult<Exception>(new AuthenticationFailedException());
 }
 ```
 
@@ -229,7 +284,9 @@ public class HttpRecoveryContext
 Handlers are checked in registration order. The first handler whose `CanHandle` returns `true` processes the response.
 
 - **Recovery handlers** (`IHttpRecoveryHandler`) are checked first and can retry the request
-- **Error handlers** (`HttpErrorHandler`) are checked after and map to exceptions
+- **Error handlers** (`IHttpErrorHandler`) are checked after and map to exceptions
+
+> Register specific error handlers **before** the default `HttpErrorHandler`, since `HttpErrorHandler.CanHandle` matches every 4xx/5xx response and the first match wins.
 
 ```csharp
 settings.SetHandlers(
@@ -243,3 +300,4 @@ settings.SetHandlers(
 
 - [Response Handlers](./Response-Handlers.md)
 - [Configuration Settings](./Configuration-Settings.md)
+- [Problem Details](./Problem-Details.md)

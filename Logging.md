@@ -40,7 +40,7 @@ namespace JanusRequest
 |---|---|---|
 | `LogRequest` | `HttpRequestMessage request` | Before the HTTP request is sent |
 | `LogResponse` | `HttpRequestMessage request`, `HttpResponseMessage response`, `TimeSpan elapsed` | After receiving the response, regardless of status code |
-| `LogError` | `Exception exception`, `HttpRequestMessage request`, `HttpResponseMessage response` | When an exception occurs during sending, or when an `HttpErrorHandler` maps an error response to an exception |
+| `LogError` | `Exception exception`, `HttpRequestMessage request`, `HttpResponseMessage response` | When an exception occurs during sending, or when an `IHttpErrorHandler` maps an error response to an exception |
 
 > **Note:** `LogResponse` always receives the original `HttpRequestMessage` and the elapsed time measured from send to receive. The `response` parameter is never null in `LogResponse`, but `response` can be null in `LogError` (e.g., when the error happens before a response is received).
 
@@ -113,7 +113,7 @@ The invocation sequence for a successful request:
 1. `LogRequest(request)` -- before sending
 2. HTTP request is sent, stopwatch is running
 3. `LogResponse(request, response, elapsed)` -- after receiving the response
-4. If the response indicates an error and an `HttpErrorHandler` matches, `LogError(exception, request, response)` is also called
+4. If the response indicates an error and an `IHttpErrorHandler` matches, `LogError(exception, request, response)` is also called
 
 If an exception occurs during the HTTP call itself (e.g., timeout, DNS failure):
 

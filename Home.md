@@ -16,6 +16,7 @@
 - [Authentication](#authentication)
 - [Dependency Injection](#dependency-injection)
 - [Newtonsoft.Json](#newtonsoftjson)
+- [Problem Details (RFC 9457)](./Problem-Details.md)
 - [References](#references)
 
 ## Installation
@@ -264,8 +265,13 @@ RestApiResponse<ItemResponse> response = client.Post(
 |----------|------|-------------|
 | `Status` | `HttpStatusCode` | HTTP status code |
 | `StatusDescription` | `string` | Reason phrase |
+| `IsSuccessStatusCode` | `bool` | `true` when the status code is in the 2xx range |
 | `Headers` | `Dictionary<string, IEnumerable<string>>` | Response headers |
 | `Data` | `T` | Deserialized object |
+| `Problem` | `ProblemDetails` | Parsed RFC 9457 body, when the response is an error and the body conforms to the spec |
+| `RawResponse` | `string` | Raw error body, when `Settings.CaptureRawResponse` is enabled |
+
+`RestApiResponse.EnsureSuccessStatusCode()` throws `ProblemDetailsException` (when `Problem` was parsed) or `RequestException` for any non-2xx status. See [Problem Details](./Problem-Details.md).
 
 ```csharp
 using JanusRequest;
@@ -375,5 +381,6 @@ client.Settings = HttpApiClientSettings.Default.UseNewtonsoftJson();
 - [Serialization](./Serialization.md)
 - [Logging](./Logging.md)
 - [Authentication](./Authentication.md)
-- [Error Handling](./Error-Handling.md)
+- [Error Handling](./ErrorHandling.md)
+- [Problem Details](./Problem-Details.md)
 - [Dependency Injection](./Dependency-Injection.md)

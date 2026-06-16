@@ -24,13 +24,13 @@ JanusRequest uses a handler pipeline to process HTTP responses. Two categories o
 | Category | Interface | Purpose |
 |---|---|---|
 | Recovery handlers | `IHttpRecoveryHandler` | Retry/re-send failed requests before returning to the caller |
-| Error handlers | `IHttpHandlerBase` (with `MapExceptionAsync`) | Map non-success responses to exceptions |
+| Error handlers | `IHttpErrorHandler` | Map non-success responses to exceptions |
 
 Built-in handlers:
 
 | Handler | Category | Status Codes | Behavior |
 |---|---|---|---|
-| `HttpErrorHandler` | Error | Any non-2xx | Maps to `RequestException`, `ThrottlingException`, or `UnauthorizedAccessException` |
+| `HttpErrorHandler` | Error | 4xx and 5xx (status >= 400) | Maps to `ThrottlingException` (429), `ProblemDetailsException` (RFC 9457 body), or `RequestException` |
 | `ThrottleRecoveryHandler` | Recovery | 429 | Single retry after `Retry-After` delay |
 | `ThrottleRetryHandler` | Recovery | 408, 429, 503, 504 (default) | Configurable multi-retry with backoff/jitter |
 
@@ -43,7 +43,7 @@ When `HttpApiClient` receives a response, the following flow executes:
 3. Otherwise, the handler pipeline looks for the first `IHttpRecoveryHandler` where `CanHandle(response)` returns `true`.
 4. If found, `RecoverAsync` executes -- the handler may re-send the request multiple times.
 5. The response from recovery (success or final failure) returns to the main flow.
-6. The main flow then checks for an `IHttpHandlerBase` with `MapExceptionAsync` (e.g., `HttpErrorHandler`) to map remaining errors to exceptions.
+6. The main flow then checks for an `IHttpErrorHandler` (e.g., `HttpErrorHandler`) to map remaining errors to exceptions.
 
 The search is sequential: the first registered handler that accepts the response is the only one executed. Registration order in `SetHandlers` defines priority.
 
@@ -59,25 +59,33 @@ settings.SetHandlers(
 
 ## HttpErrorHandler
 
-Default error handler that maps non-success HTTP responses to exceptions.
+Default `IHttpErrorHandler` implementation. Maps HTTP error responses (status code >= 400) to exceptions.
 
 ```csharp
-public class HttpErrorHandler : IHttpHandlerBase
+public interface IHttpErrorHandler : IHttpHandlerBase
+{
+    Task<Exception> MapExceptionAsync(HttpResponseMessage response, HttpApiClientSettings settings);
+}
+
+public class HttpErrorHandler : IHttpErrorHandler
 {
     public virtual bool CanHandle(HttpResponseMessage response);
-    public virtual Task<Exception> MapExceptionAsync(HttpResponseMessage response);
+    public virtual Task<Exception> MapExceptionAsync(HttpResponseMessage response, HttpApiClientSettings settings);
+    protected virtual Exception OnThrottling(HttpResponseMessage response);
 }
 ```
 
-`CanHandle` returns `true` for any response where `IsSuccessStatusCode` is `false`.
+`CanHandle` returns `true` for any 4xx or 5xx response (`(int)response.StatusCode >= 400`). 1xx and 3xx responses are not considered errors.
 
 ### Exception Mapping
 
 | Status Code | Exception Type | Details |
 |---|---|---|
 | 429 | `ThrottlingException` | Includes `RetryAfter` and `RequestLimit` from response headers |
-| 401 | `UnauthorizedAccessException` | Message: "The server refused the API credentials." |
-| All others | `RequestException` | Includes `StatusCode`, response body, headers, and request URL |
+| 4xx / 5xx with RFC 9457 problem+json body | `ProblemDetailsException` | Parsed via `Settings.ProblemDeserializer` (or default JSON). Inherits from `RequestException` |
+| All other 4xx / 5xx | `RequestException` | Includes `StatusCode`, response body, headers, and request URL |
+
+To get a custom exception for specific status codes (for example, `AuthenticationFailedException` for 401), implement `IHttpErrorHandler` and register it before `HttpErrorHandler` — first match wins.
 
 ### Exception Types
 
@@ -291,7 +299,7 @@ This allows requests with a body (POST, PUT, PATCH) to be retried without data l
 
 ## Registering Handlers
 
-Handlers are registered via `HttpApiClientSettings.SetHandlers()`:
+Handlers are registered via `HttpApiClientSettings.SetHandlers()` or `AddHandler()`:
 
 ```csharp
 using JanusRequest;
@@ -303,16 +311,21 @@ settings.SetHandlers(
     new HttpErrorHandler()
 );
 
+// Or incrementally:
+settings
+    .AddHandler(new ThrottleRetryHandler())
+    .AddHandler(new HttpErrorHandler());
+
 var client = new HttpApiClient("https://api.example.com");
 client.Settings = settings;
 ```
 
 Key points:
 
-- `SetHandlers` accepts `params IHttpHandlerBase[]` -- any combination of recovery handlers and error handlers.
-- Returns the `HttpApiClientSettings` instance for method chaining.
-- Calling `SetHandlers` again replaces all previously registered handlers.
-- Handler registration order defines evaluation priority.
+- `SetHandlers(params IHttpHandlerBase[])` replaces the entire handler list.
+- `AddHandler(IHttpHandlerBase)` appends a single handler to the existing list.
+- Both return `HttpApiClientSettings` for method chaining.
+- Handler registration order defines evaluation priority — register specific error handlers **before** the default `HttpErrorHandler` since its `CanHandle` matches every 4xx/5xx response.
 
 To configure globally:
 

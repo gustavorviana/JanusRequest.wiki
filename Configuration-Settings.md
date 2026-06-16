@@ -29,8 +29,10 @@
 | `FormatProvider` | `IFormatProvider` | `CultureInfo.InvariantCulture` | Format provider for value-to-string conversions. Throws `ArgumentNullException` if set to null |
 | `DefaultMediaType` | `string` | `"application/json"` | Default media type for request content when none is specified. Throws `InvalidOperationException` if set to null or empty |
 | `ValidateRequest` | `bool` | `true` | Whether to validate request models using DataAnnotations before sending |
-| `Authenticator` | `IHttpAuthenticator` | `null` | Global authenticator applied to every request. Can be overridden per-request via `HttpRequestInfo.Authenticator`. See [Authentication](./Authentication.md) |
+| `Authenticator` | `IHttpAuthenticator` | `null` | Initial authenticator copied to `HttpApiClient.Authenticator` when settings are assigned. After assignment, change authentication via the client (e.g. `client.SetBearerAuthentication(...)`); modifying `Settings.Authenticator` afterwards has no effect on existing clients. See [Authentication](./Authentication.md) |
 | `LogResponseHeadersOnError` | `bool` | `false` | Whether to include response headers in error logs |
+| `CaptureRawResponse` | `bool` | `false` | When `true`, the raw response body of error responses (4xx/5xx) is exposed on `RestApiResponse.RawResponse`, `RequestException.Response` and `ProblemDetailsException.Response`. See [Problem Details](./Problem-Details.md) |
+| `ProblemDeserializer` | `IProblemDeserializer` | `null` | Custom deserializer used to parse error responses into `ProblemDetails`. When `null`, the default JSON deserializer is used. See [Problem Details](./Problem-Details.md) |
 
 ## Default Instance
 
@@ -62,7 +64,7 @@ client.Settings = new HttpApiClientSettings
 
 ## Authenticator
 
-The `Authenticator` property accepts any `IHttpAuthenticator` implementation. When set, the authenticator is called before each request and can handle 401/403 responses with automatic retry.
+The `Authenticator` property accepts any `IHttpAuthenticator` implementation. When the settings are assigned to a client, this value is copied to `HttpApiClient.Authenticator`, which is the authoritative source used per request. Subsequent changes to authentication should be made through the client (or `HttpRequestInfo.Authenticator` for per-request overrides) so that shared/`Default` settings instances are not mutated.
 
 ```csharp
 using JanusRequest;
@@ -72,6 +74,9 @@ client.Settings = new HttpApiClientSettings
 {
     Authenticator = new AuthorizationHeaderAuthenticator("Bearer", "my-token")
 };
+
+// Update later through the client (does not mutate Settings):
+client.SetBearerAuthentication("new-token");
 ```
 
 For advanced scenarios like JWT refresh, implement `IHttpAuthenticator` directly. See [Authentication](./Authentication.md#ihttpauthenticator-interface) for full details.
@@ -125,7 +130,7 @@ HttpApiClientSettings.RegisterGlobalContentTranslator("application/json", null);
 
 ## Response Handlers
 
-Response handlers process HTTP responses and handle error recovery. Register them with `SetHandlers`:
+Response handlers process HTTP responses and handle error recovery. Register them with `SetHandlers` (replaces the list) or `AddHandler` (appends):
 
 ```csharp
 using JanusRequest;
@@ -133,12 +138,15 @@ using JanusRequest.HttpHandlers;
 
 var settings = new HttpApiClientSettings();
 settings.SetHandlers(
-    new HttpErrorHandler(),
-    new MyCustomHandler()
+    new MyCustomHandler(),    // specific handlers first
+    new HttpErrorHandler()    // default fallback last
 );
+
+// Incremental:
+settings.AddHandler(new ThrottleRetryHandler());
 ```
 
-Handlers are evaluated in order. Each handler implements `IHttpHandlerBase` and uses `CanHandle(HttpResponseMessage)` to determine if it applies to a given response.
+Handlers are evaluated in order; each handler implements `IHttpHandlerBase` and uses `CanHandle(HttpResponseMessage)` to determine if it applies. The default `HttpErrorHandler` matches every 4xx/5xx response, so register more specific handlers before it.
 
 ## Logging
 
@@ -202,6 +210,18 @@ Use `ClearDeserializerTypeCache()` to reset the cache (useful in testing):
 ```csharp
 settings.ClearDeserializerTypeCache();
 ```
+
+### Fallback Open-Generic Deserializer
+
+`SetFallbackDeserializer` registers an open-generic deserializer used when no specific deserializer is found for a response type. The type must be a generic type definition with exactly one type parameter and must implement `IResponseDeserializer<T>`:
+
+```csharp
+using JanusRequest;
+
+settings.SetFallbackDeserializer(typeof(MyEnvelopeDeserializer<>));
+```
+
+Pass `null` to clear the fallback. This is useful when every response of an API is wrapped in a common envelope but the envelope payload type changes per endpoint.
 
 ## Value Formatting
 
